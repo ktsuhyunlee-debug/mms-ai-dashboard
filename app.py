@@ -13281,8 +13281,9 @@ def _product_mix_period_metrics(
         "주문건수": order_count,
         "주문금액": order_amount,
         "주문수량": order_quantity if order_quantity is not None else pd.NA,
-        # 두 지표 모두 위의 월/주차 합계와 동일한 발송횟수를 분모로 사용합니다.
+        # 1회 지표는 월/주차별 주문 실적 합계를 같은 구간의 실제 발송횟수로 나눕니다.
         "1회 주문금액": (order_amount / send_count) if send_count > 0 else pd.NA,
+        "1회 주문건수": (order_count / send_count) if send_count > 0 else pd.NA,
         "1회 주문수량": (order_quantity / send_count) if send_count > 0 and order_quantity is not None else pd.NA,
         "CTR": (clicks / sent * 100) if sent > 0 else pd.NA,
         "CVR": (order_count / clicks * 100) if clicks > 0 else pd.NA,
@@ -13494,14 +13495,17 @@ def _product_mix_comparison_html(
             return f"{numeric:,.0f}원"
         if kind == "quantity":
             return f"{numeric:,.1f}개"
+        if kind == "per_send_orders":
+            return f"{numeric:,.1f}건"
         return f"{numeric:,.0f}"
 
     if monthly_view:
         metric_rows = [
             ("발송횟수", "발송횟수", "count"),
             ("주문금액", "주문금액", "money"),
+            ("주문건수", "주문건수", "send"),
             ("1회 주문금액", "1회 주문금액", "money"),
-            ("1회 주문수량", "1회 주문수량", "quantity"),
+            ("1회 주문건수", "1회 주문건수", "per_send_orders"),
             ("발송건수", "발송건수", "send"),
             ("클릭수", "클릭수", "send"),
             ("CTR", "CTR", "ctr"),
@@ -13520,8 +13524,9 @@ def _product_mix_comparison_html(
         metric_rows = [
             ("발송횟수", "발송횟수", "count"),
             ("주문금액", "주문금액", "money"),
+            ("주문건수", "주문건수", "send"),
             ("1회 주문금액", "1회 주문금액", "money"),
-            ("1회 주문수량", "1회 주문수량", "quantity"),
+            ("1회 주문건수", "1회 주문건수", "per_send_orders"),
             ("발송건수", "발송건수", "send"),
             ("클릭수", "클릭수", "send"),
             ("CTR", "CTR", "ctr"),
