@@ -13496,7 +13496,7 @@ def _product_mix_comparison_html(
         if kind == "quantity":
             return f"{numeric:,.1f}개"
         if kind == "per_send_orders":
-            return f"{numeric:,.1f}건"
+            return f"{numeric:,.0f}건"
         return f"{numeric:,.0f}"
 
     if monthly_view:
