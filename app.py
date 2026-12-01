@@ -12559,12 +12559,16 @@ def _target_overview_ad_flags(df: pd.DataFrame) -> tuple[pd.Series, bool]:
 def _build_target_overview_table(
     target_sends: pd.DataFrame, target_products: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, bool]:
-    """성별·연령별 10개 핵심지표: 합계 분자/합계 분모로 비율을 계산합니다."""
+    """기간/월별 타겟 주요 성과 11개 지표를 동일한 원천 합계 기준으로 계산합니다.
+
+    CTR = 유니크 클릭수 / 발송 성공 건수, CVR = 주문건수 / 유니크 클릭수.
+    발송횟수는 기존 메뉴와 동일하게 실제 발송일·시간대를 중복 제거합니다.
+    두 번째 반환값은 기존 호출부 호환을 위해 유지합니다(광고 지표 제거).
+    """
     headings = ["전체", "3040 남성", "5060 남성", "3040 여성", "5060 여성"]
     metric_rows = [
-        "SPM (발송대비주문금액)", "MMS CTR", "RCS CTR", "1회 주문금액",
-        "1회 주문수량", "1회 평균 객단가", "발송횟수", "광고 발송횟수",
-        "광고 1회 주문금액", "광고 1회 주문수량",
+        "발송횟수", "주문금액", "주문건수", "1회 주문금액", "1회 주문건수",
+        "발송건수", "클릭수", "CTR", "CVR", "SPM", "객단가",
     ]
     output = pd.DataFrame({"지표": metric_rows})
     if target_sends is None or target_sends.empty:
@@ -12574,88 +12578,45 @@ def _build_target_overview_table(
 
     d = target_sends.copy()
     d["_target_run_key"] = _send_run_key_series(d)
-    d["_target_channel"] = _weekly_kpi_channel_series(d).reindex(d.index).fillna("MMS")
     genders = d["성별"] if "성별" in d.columns else pd.Series("", index=d.index)
     ages = d["연령"] if "연령" in d.columns else pd.Series("", index=d.index)
     genders = genders.fillna("").astype(str).str.strip().replace({"남": "남성", "여": "여성"})
     ages = ages.map(clean_identifier_value)
     d["_target_label"] = (ages + " " + genders).str.strip()
-    ad_flags, has_ad_info = _target_overview_ad_flags(d)
-    # 소재 RAW에 광고 표시가 없고 상품 RAW에만 있는 경우를 보완합니다.
-    # 날짜·시간이 확인된 동일 발송만 연결하고, 가능하면 성별·연령도 일치시킵니다.
-    if target_products is not None and not target_products.empty:
-        product_flags, product_has_info = _target_overview_ad_flags(target_products)
-        has_ad_info = has_ad_info or product_has_info
-        if product_flags.any():
-            pw = target_products.loc[product_flags].copy()
-            pw["_target_run_key"] = _send_run_key_series(pw)
-            pw = pw[~pw["_target_run_key"].str.startswith("ROW|", na=True)]
-            if not pw.empty:
-                prod_genders = pw["성별"] if "성별" in pw.columns else pd.Series("", index=pw.index)
-                prod_ages = pw["연령"] if "연령" in pw.columns else pd.Series("", index=pw.index)
-                prod_genders = prod_genders.fillna("").astype(str).str.strip().replace({"남": "남성", "여": "여성"})
-                prod_ages = prod_ages.map(clean_identifier_value)
-                pw["_target_label"] = (prod_ages + " " + prod_genders).str.strip()
-                targeted = pw.loc[pw["_target_label"].ne("")]
-                untargeted = pw.loc[pw["_target_label"].eq("")]
-                ad_pairs = set(zip(targeted["_target_run_key"], targeted["_target_label"]))
-                ad_keys = set(untargeted["_target_run_key"])
-                product_match = pd.Series(
-                    [(run_key, label) in ad_pairs or run_key in ad_keys
-                     for run_key, label in zip(d["_target_run_key"], d["_target_label"])],
-                    index=d.index, dtype=bool,
-                )
-                ad_flags |= product_match
-    d["_target_is_ad"] = ad_flags
 
     sent_col = first_col(d, ["발송 성공 건수", "총 발송 건수"])
     click_col = first_col(d, ["클릭 수(uniq)", "클릭 수"])
-    def colsum(frame: pd.DataFrame, col: str | None) -> float:
-        return float(pd.to_numeric(frame[col], errors="coerce").fillna(0).sum()) if col and col in frame.columns else 0.0
-    def comma(value: float, unit: str = "") -> str:
-        return f"{value:,.0f}{unit}"
-    def mean_text(numerator: float, denominator: float, unit: str = "원") -> str:
-        return comma(numerator / denominator, unit) if denominator > 0 else "-"
-    def pct_of(count: int, whole: int) -> str:
-        return f"{count:,}회 ({count / whole * 100:.1f}%)" if whole > 0 else f"{count:,}회 (-)"
-    total_runs = int(d["_target_run_key"].nunique())
-    total_ad_runs = int(d.loc[d["_target_is_ad"], "_target_run_key"].nunique())
 
+    def total(frame: pd.DataFrame, col: str | None) -> float:
+        if not col or col not in frame.columns:
+            return 0.0
+        return float(pd.to_numeric(frame[col], errors="coerce").fillna(0).sum())
+
+    def per_send(numerator: float, runs: int, unit: str) -> str:
+        return f"{numerator / runs:,.0f}{unit}" if runs > 0 else "-"
+
+    total_runs = int(d["_target_run_key"].nunique())
     for heading in headings:
         subset = d if heading == "전체" else d.loc[d["_target_label"].eq(heading)]
-        run_count = int(subset["_target_run_key"].nunique())
-        amount = colsum(subset, "주문금액")
-        units = colsum(subset, "주문수량")
-        orders = colsum(subset, "주문건수")
-        sent = colsum(subset, sent_col)
-        ctrs = []
-        for channel in ("MMS", "RCS"):
-            group = subset.loc[subset["_target_channel"].eq(channel)]
-            clicked = colsum(group, click_col)
-            successful = colsum(group, sent_col)
-            ctrs.append(f"{clicked / successful * 100:.1f}%" if successful > 0 else "-")
-        ad = subset.loc[subset["_target_is_ad"]]
-        ad_runs = int(ad["_target_run_key"].nunique())
-        ad_amount = colsum(ad, "주문금액")
-        ad_units = colsum(ad, "주문수량")
-        cells = [
+        runs = int(subset["_target_run_key"].nunique())
+        amount = total(subset, "주문금액")
+        orders = total(subset, "주문건수")
+        sent = total(subset, sent_col)
+        clicks = total(subset, click_col)
+        output[heading] = [
+            f"{runs:,}회 ({runs / total_runs * 100:.1f}%)" if total_runs else "-",
+            f"{amount:,.0f}원",
+            f"{orders:,.0f}건",
+            per_send(amount, runs, "원"),
+            per_send(orders, runs, "건"),
+            f"{sent:,.0f}건",
+            f"{clicks:,.0f}회",
+            f"{clicks / sent * 100:.1f}%" if sent > 0 else "-",
+            f"{orders / clicks * 100:.1f}%" if clicks > 0 else "-",
             f"{amount / sent:.1f}원" if sent > 0 else "-",
-            ctrs[0], ctrs[1],
-            mean_text(amount, run_count),
-            f"{units / run_count:,.1f}개" if run_count > 0 and "주문수량" in d.columns else "-",
-            mean_text(amount, orders),
-            pct_of(run_count, total_runs),
-            "-",  # 광고 비중은 아래에서 전체/타겟별 분모를 구분합니다.
-            mean_text(ad_amount, ad_runs) if has_ad_info else "-",
-            f"{ad_units / ad_runs:,.1f}개" if has_ad_info and ad_runs > 0 and "주문수량" in d.columns else "-",
+            f"{amount / orders:,.0f}원" if orders > 0 else "-",
         ]
-        # 광고 발송횟수의 비중은 모든 타겟에서 '전체 광고 발송횟수'를 분모로 사용.
-        if has_ad_info:
-            # 전체=전체 발송 중 광고 비중, 타겟별=전체 광고 발송 중 해당 타겟 비중.
-            denominator = total_runs if heading == "전체" else total_ad_runs
-            cells[7] = pct_of(ad_runs, denominator) if denominator else "0회 (-)"
-        output[heading] = cells
-    return output, has_ad_info
+    return output, False
 
 
 def _build_target_monthly_overview_table(
@@ -22249,7 +22210,7 @@ elif menu == "타겟분석":
         target_end = sends["_date"].max().date()
 
     target_bundle = _menu_cache_get(
-        "target_menu_bundle_v3",
+        "target_menu_bundle_v4",
         (str(target_start), str(target_end)),
         lambda: _build_target_menu_bundle(products, sends, target_start, target_end),
         max_entries=10,
@@ -22268,7 +22229,7 @@ elif menu == "타겟분석":
             target_bundle["overview_view"],
             use_container_width=True,
             hide_index=True,
-            height=423,
+            height=435,
             column_config={
                 "지표": st.column_config.TextColumn("지표", width="medium"),
                 "전체": st.column_config.TextColumn("전체", width="medium"),
@@ -22280,16 +22241,14 @@ elif menu == "타겟분석":
             key=f"target_overview_{target_start}_{target_end}",
         )
         st.caption(
-            "CTR: 채널별 유니크 클릭수 ÷ 발송 성공 건수 · SPM: 주문금액 ÷ 발송 성공 건수 · "
-            "1회 주문금액·수량: 기간 합계 ÷ 발송횟수 · 객단가: 주문금액 ÷ 주문건수 · "
-            "광고 비중: 전체는 총 발송 대비, 타겟별은 광고 발송 대비"
+            "CTR: 유니크 클릭수 ÷ 발송 성공 건수 · CVR: 주문건수 ÷ 유니크 클릭수 · "
+            "SPM: 주문금액 ÷ 발송 성공 건수 · 1회 주문금액·주문건수: 각 합계 ÷ 발송횟수 · "
+            "객단가: 주문금액 ÷ 주문건수"
         )
-        if not target_bundle["overview_has_ad_info"]:
-            st.caption("※ 광고 여부를 구분할 수 있는 RAW 표기가 없어 광고 관련 세 지표는 '-'로 표시합니다.")
 
         st.markdown('<div class="subsection-title">월별 타겟별 주요 성과</div>', unsafe_allow_html=True)
         target_monthly_view = _menu_cache_get(
-            "target_monthly_overview_v1",
+            "target_monthly_overview_v2",
             (str(target_start), str(target_end)),
             lambda: _build_target_monthly_overview_table(target_sends, target_products),
             max_entries=10,
@@ -22297,22 +22256,29 @@ elif menu == "타겟분석":
         if target_monthly_view.empty:
             st.info("선택 기간에 해당하는 월별 발송 데이터가 없습니다.")
         else:
-            st.dataframe(
-                target_monthly_view,
-                use_container_width=True,
-                hide_index=True,
-                height=min(720, max(265, 43 + len(target_monthly_view) * 34)),
-                column_config={
-                    "월": st.column_config.TextColumn("월", width="small"),
-                    "지표": st.column_config.TextColumn("지표", width="medium"),
-                    "전체": st.column_config.TextColumn("전체", width="medium"),
-                    "3040 남성": st.column_config.TextColumn("3040 남성", width="medium"),
-                    "5060 남성": st.column_config.TextColumn("5060 남성", width="medium"),
-                    "3040 여성": st.column_config.TextColumn("3040 여성", width="medium"),
-                    "5060 여성": st.column_config.TextColumn("5060 여성", width="medium"),
-                },
-                key=f"target_monthly_overview_{target_start}_{target_end}",
-            )
+            # 월별 데이터를 한 표로 길게 나열하지 않고, 선택 월만 표시합니다.
+            month_names = target_monthly_view["월"].drop_duplicates().tolist()
+            month_tabs = st.tabs(month_names)
+            for month_tab, month_name in zip(month_tabs, month_names):
+                with month_tab:
+                    month_table = target_monthly_view.loc[
+                        target_monthly_view["월"].eq(month_name)
+                    ].drop(columns="월").reset_index(drop=True)
+                    st.dataframe(
+                        month_table,
+                        use_container_width=True,
+                        hide_index=True,
+                        height=435,
+                        column_config={
+                            "지표": st.column_config.TextColumn("지표", width="medium"),
+                            "전체": st.column_config.TextColumn("전체", width="medium"),
+                            "3040 남성": st.column_config.TextColumn("3040 남성", width="medium"),
+                            "5060 남성": st.column_config.TextColumn("5060 남성", width="medium"),
+                            "3040 여성": st.column_config.TextColumn("3040 여성", width="medium"),
+                            "5060 여성": st.column_config.TextColumn("5060 여성", width="medium"),
+                        },
+                        key=f"target_monthly_overview_{month_name}_{target_start}_{target_end}",
+                    )
             st.caption("월별 지표는 선택 기간 내 해당 월의 실적만 집계하며, 비율·평균은 월별 합계값으로 다시 계산합니다.")
 
         st.markdown('<div class="subsection-title">타겟별 판매금액 상위·하위 10개 상품</div>', unsafe_allow_html=True)
