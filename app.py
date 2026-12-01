@@ -13007,9 +13007,10 @@ def _build_target_best_integrated_views(
         ("여성", "3040"),
         ("여성", "5060"),
     ]
+    # 상품 기준 표: 선택 기간·타겟의 동일 알파코드/쇼라코드를 1개 상품으로 합산합니다.
     display_cols = [
-        "알파코드", "쇼라코드", "상품명", "정상가", "멤버십혜택가",
-        "할인율", "발송횟수", "주문금액", "평균금액",
+        "발송횟수", "알파코드", "쇼라코드", "상품명", "멤버십혜택가",
+        "주문건수", "주문수량", "주문금액", "1회당 주문금액", "정상가", "할인율",
     ]
     result = {
         key: pd.DataFrame(columns=display_cols)
@@ -13086,8 +13087,18 @@ def _build_target_best_integrated_views(
         sub = sub.sort_values("_date_sort", ascending=False, kind="stable")
         rows = []
         for _, group in sub.groupby("_integrated_key", sort=False, dropna=False):
-            send_count = _unique_send_count(group)
+            # 같은 날짜·시간이라도 MMS/RCS가 병행됐거나 타겟이 다른 경우에는
+            # 각각의 실제 발송을 별도 회차로 계산합니다. 한 발송의 분할 상품행은 1회로 묶습니다.
+            send_keys = _send_run_key_series(group).astype(str)
+            send_keys = send_keys + "|" + _weekly_kpi_channel_series(group).astype(str)
+            if "성별" in group.columns:
+                send_keys = send_keys + "|" + group["성별"].fillna("").astype(str).str.strip()
+            if "연령" in group.columns:
+                send_keys = send_keys + "|" + group["연령"].map(clean_identifier_value)
+            send_count = int(send_keys.nunique())
             order_amount = float(num(group["주문금액"]).sum()) if "주문금액" in group.columns else 0.0
+            order_count = float(num(group["주문건수"]).sum()) if "주문건수" in group.columns else 0.0
+            order_quantity = float(num(group["주문수량"]).sum()) if "주문수량" in group.columns else 0.0
             average_amount = order_amount / send_count if send_count else 0.0
             normal_price = _latest_positive_number(group, "정상가")
             benefit_price = _latest_positive_number(group, "멤버십혜택가")
@@ -13108,8 +13119,10 @@ def _build_target_best_integrated_views(
                 "멤버십혜택가": format_integer_price(benefit_price),
                 "할인율": discount_display,
                 "발송횟수": format_integer_price(send_count),
+                "주문건수": format_integer_price(order_count),
+                "주문수량": format_integer_price(order_quantity),
                 "주문금액": format_integer_price(order_amount),
-                "평균금액": format_integer_price(average_amount),
+                "1회당 주문금액": format_integer_price(average_amount),
                 "_order_amount_sort": order_amount,
             })
 
@@ -21053,8 +21066,8 @@ elif menu == "타겟별베스트상품":
         if target_best_send_type not in target_best_send_types:
             target_best_send_type = "전체"
 
-        target_mode_col, target_type_col, target_integrated_col = st.columns(
-            [1.55, 0.9, 0.55], gap="large"
+        target_mode_col, target_type_col, target_basis_col = st.columns(
+            [1.55, 0.9, 1.12], gap="large"
         )
         with target_mode_col:
             target_best_draft["mode"] = st.radio(
@@ -21072,13 +21085,16 @@ elif menu == "타겟별베스트상품":
                 horizontal=True,
                 key="target_best_analysis_send_type",
             )
-        with target_integrated_col:
-            target_best_integrated = st.toggle(
-                "🔗 통합분석",
-                value=False,
-                key="target_best_integrated_analysis",
-                help="동일 상품의 발송 이력을 알파코드·쇼라코드 기준으로 합산합니다.",
+        with target_basis_col:
+            target_best_basis = st.radio(
+                "📦 집계 기준",
+                ["발송일 기준", "상품 기준"],
+                index=1 if st.session_state.get("target_best_integrated_analysis", False) else 0,
+                horizontal=True,
+                key="target_best_product_basis",
+                help="발송일 기준은 기존 상품 행을 그대로 표시하고, 상품 기준은 알파코드·쇼라코드별로 선택 기간의 주문 실적을 합산합니다.",
             )
+            target_best_integrated = target_best_basis == "상품 기준"
 
         st.markdown("**📅 기본 기간**")
         target_start_col, target_sep_col, target_end_col = st.columns([1, 0.08, 1])
@@ -21357,6 +21373,7 @@ elif menu == "타겟별베스트상품":
                     "target_best_analysis_base_start",
                     "target_best_analysis_base_end",
                     "target_best_integrated_analysis",
+                    "target_best_product_basis",
                     "target_best_month_pills",
                     "target_best_month_multiselect",
                 }
@@ -21475,7 +21492,7 @@ elif menu == "타겟별베스트상품":
             f"{pd.Timestamp(target_best_end).strftime('%Y-%m-%d')} · "
             f"발송유형 {target_best_applied.get('send_type', '전체')} · "
             f"선택월 {target_best_month_text} · "
-            f"표시방식 {'상품코드별 통합' if target_best_integrated else '발송건별'} · "
+            f"집계기준 {target_best_basis} · "
             f"각 타겟 내 주문금액 높은 순"
         )
 
