@@ -11000,84 +11000,84 @@ def render_monthly_send_carousel(
         unsafe_allow_html=True,
     )
 
-    # 필터 전체: MMS와 RCS 모두 표시 / 단독 필터: 해당 유형만 표시합니다.
+    # MMS/RCS 별도 칸을 만들지 않고 한 쌍의 이미지·문구 카드에서 넘깁니다.
+    # 전체 = MMS 1장 → RCS 1/2/3, 단독 = 선택 유형만 표시.
     visible_channels = ["MMS", "RCS"] if send_type == "전체" else [send_type]
+    slides = []
     for channel in visible_channels:
-        channel_images = item.get("channel_images", {}).get(channel, [])
-        channel_info = item.get("channel_messages", {}).get(channel, {})
-        channel_texts = channel_info.get("messages", [])
-        if not channel_texts and channel == "MMS" and item.get("message_text"):
-            channel_texts = [item["message_text"]]
-        # 전체 보기에서는 실제 소재/문구가 있는 채널만 노출합니다.
-        if send_type == "전체" and not channel_images and not channel_texts:
-            continue
-        st.markdown(f"**{channel} 발송 이미지 · 문구**")
-        image_col, message_col = st.columns([1.15, 1.65], gap="small")
-        with image_col:
-            image_state_key = (
-                f"monthly_channel_image_{selected_year}_{selected_month}_"
-                f"{send_type}_{current_index}_{item['asset_key']}_{channel}"
-            )
-            image_index = int(st.session_state.get(image_state_key, 0) or 0)
-            if image_index < 0 or image_index >= len(channel_images):
-                image_index = 0
-            if len(channel_images) > 1:
-                prev_col, count_col, next_col = st.columns([0.75, 1, 0.75], gap="small")
-                if prev_col.button("◀", key=f"{image_state_key}_prev", use_container_width=True):
-                    image_index = (image_index - 1) % len(channel_images)
-                if next_col.button("▶", key=f"{image_state_key}_next", use_container_width=True):
-                    image_index = (image_index + 1) % len(channel_images)
-                count_col.markdown(
-                    f"<div style='text-align:center; padding-top:0.45rem; font-weight:800;'>"
-                    f"{image_index + 1} / {len(channel_images)}</div>",
-                    unsafe_allow_html=True,
-                )
-            st.session_state[image_state_key] = image_index
-            image_path = channel_images[image_index] if channel_images else None
-            if image_path is not None:
-                try:
-                    modified_ns = image_path.stat().st_mtime_ns
-                except OSError:
-                    modified_ns = 0
-                mime, encoded = _encode_daily_image_cached(str(image_path), modified_ns)
-                image_body = (
-                    f'<img src="data:{mime};base64,{encoded}" '
-                    f'alt="{_html.escape(image_path.name)}">'
-                )
-            else:
-                image_body = '<div class="asset-empty">연결된 이미지가 없습니다.</div>'
-            st.markdown(
-                f'<div class="asset-card asset-image-card" style="height:390px; min-height:390px;">{image_body}</div>',
+        images = item.get("channel_images", {}).get(channel, [])
+        info = item.get("channel_messages", {}).get(channel, {})
+        texts = info.get("messages", [])
+        if channel == "MMS":
+            message = texts[0] if texts else item.get("message_text", "")
+            if images:
+                for path in images:
+                    slides.append((path, message, channel))
+            elif message:
+                slides.append((None, message, channel))
+        else:
+            indexed_images = {}
+            for idx, path in enumerate(images, 1):
+                match = re.search(r"_([123])$", path.stem)
+                indexed_images[int(match.group(1)) if match else idx] = path
+            for slot in range(1, 4):
+                path = indexed_images.get(slot)
+                message = texts[slot - 1] if len(texts) >= slot else ""
+                if path is not None or message:
+                    slides.append((path, message, channel))
+
+    if slides:
+        slide_state_key = (
+            f"monthly_unified_asset_{selected_year}_{selected_month}_"
+            f"{send_type}_{current_index}_{item['asset_key']}"
+        )
+        slide_index = int(st.session_state.get(slide_state_key, 0) or 0)
+        if slide_index < 0 or slide_index >= len(slides):
+            slide_index = 0
+        if len(slides) > 1:
+            nav_left, nav_mid, nav_right = st.columns([0.75, 1, 0.75], gap="small")
+            if nav_left.button("◀", key=f"{slide_state_key}_prev", use_container_width=True):
+                slide_index = (slide_index - 1) % len(slides)
+            if nav_right.button("▶", key=f"{slide_state_key}_next", use_container_width=True):
+                slide_index = (slide_index + 1) % len(slides)
+            nav_mid.markdown(
+                f"<div style='text-align:center; padding-top:0.45rem; font-weight:800;'>"
+                f"{slide_index + 1} / {len(slides)}</div>",
                 unsafe_allow_html=True,
             )
-        with message_col:
-            campaign = channel_info.get("campaign", "")
-            message_parts = []
-            if campaign:
-                message_parts.append(f"캠페인명  {campaign}")
-            if channel == "RCS":
-                # RCS 이미지 _1 → 문구1, _2 → 문구2, _3 → 문구3.
-                # 이미지가 빠져도 파일명 끝 번호로 정확히 대응합니다.
-                slot_number = image_index + 1
-                if image_path is not None:
-                    suffix_match = re.search(r"_([123])$", image_path.stem)
-                    if suffix_match:
-                        slot_number = int(suffix_match.group(1))
-                selected_text = channel_texts[slot_number - 1] if len(channel_texts) >= slot_number else ""
-                if selected_text:
-                    message_parts.append(selected_text)
-            else:
-                message_parts.extend(channel_texts)
-            message_body = (
-                _html.escape("\n\n".join(message_parts)).replace("\n", "<br>")
-                if message_parts else f"연결된 {channel} 문구가 없습니다."
+        st.session_state[slide_state_key] = slide_index
+        image_path, selected_text, _channel = slides[slide_index]
+        if image_path is not None:
+            try:
+                modified_ns = image_path.stat().st_mtime_ns
+            except OSError:
+                modified_ns = 0
+            mime, encoded = _encode_daily_image_cached(str(image_path), modified_ns)
+            image_body = (
+                f'<img src="data:{mime};base64,{encoded}" '
+                f'alt="{_html.escape(image_path.name)}">'
             )
+        else:
+            image_body = '<div class="asset-empty">연결된 이미지가 없습니다.</div>'
+        message_body = (
+            _html.escape(selected_text).replace("\n", "<br>")
+            if selected_text else "연결된 문구가 없습니다."
+        )
+        image_col, message_col = st.columns([1.15, 1.65], gap="small")
+        with image_col:
+            st.markdown(
+                '<div class="asset-card asset-image-card" '
+                'style="height:390px; min-height:390px;">'
+                f'{image_body}</div>', unsafe_allow_html=True,
+            )
+        with message_col:
             st.markdown(
                 '<div class="asset-card asset-message-card weekly-message-card" '
                 'style="min-height:390px; max-height:390px; overflow-y:auto;">'
-                f'{message_body}</div>',
-                unsafe_allow_html=True,
+                f'{message_body}</div>', unsafe_allow_html=True,
             )
+    else:
+        st.info("연결된 이미지·문구가 없습니다.")
 
     st.markdown("**상품 실적**")
     table_col = st.container()
