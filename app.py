@@ -1633,12 +1633,80 @@ def normalize_send(df: pd.DataFrame) -> pd.DataFrame:
     return d
 
 
-def normalize_message(df: pd.DataFrame | None) -> pd.DataFrame:
-    """문구 시트의 MMS/RCS 문구를 발송일·시간·캠페인별로 정규화합니다.
+def _message_header_key(value) -> str:
+    """구글시트/엑셀 문구 헤더의 공백·줄바꿈·BOM 차이를 제거합니다."""
+    return re.sub(r"[\s_\-\u200b\ufeff]+", "", str(value or "")).casefold()
 
-    신규 문구 시트: 발송일 / 시간대 / MMS캠페인명 / MMS문구 /
+
+def _message_date_key(value) -> str:
+    """문구 시트 날짜(일반날짜/20261207/2026.12.07/엑셀일련번호)를 YYYY-MM-DD로 통일."""
+    from datetime import date as _date_type
+    if value is None:
+        return ""
+    try:
+        if pd.isna(value):
+            return ""
+    except (TypeError, ValueError):
+        pass
+    if isinstance(value, (datetime, _date_type, pd.Timestamp)):
+        return pd.Timestamp(value).strftime("%Y-%m-%d")
+    raw = str(value).strip().strip("\"'").strip()
+    if not raw or raw.casefold() in {"nan", "none", "nat", "-"}:
+        return ""
+    raw = re.sub(r"\.0+$", "", raw) if re.fullmatch(r"\d{5,8}\.0+", raw) else raw
+    if re.fullmatch(r"\d{8}", raw):
+        parsed = pd.to_datetime(raw, format="%Y%m%d", errors="coerce")
+    elif re.fullmatch(r"\d{6}", raw):
+        parsed = pd.to_datetime(raw, format="%y%m%d", errors="coerce")
+    elif re.fullmatch(r"\d{5}", raw) and 20000 < int(raw) < 80000:
+        parsed = pd.Timestamp("1899-12-30") + pd.Timedelta(days=int(raw))
+    else:
+        # 한국어/구글시트 내보내기 날짜 표기까지 처리합니다.
+        normalized = (raw.replace("년", "-").replace("월", "-")
+                      .replace("일", "").replace("/", "-").replace(".", "-"))
+        parsed = pd.to_datetime(normalized, errors="coerce")
+    if pd.isna(parsed) or not (2000 <= parsed.year <= 2200):
+        return ""
+    return parsed.strftime("%Y-%m-%d")
+
+
+def _message_time_key(value) -> str:
+    """문구 시간대 '11:30', '오후 4시', '16.00', 엑셀시간, 1/2회차를 통일."""
+    if value is None:
+        return ""
+    try:
+        if pd.isna(value):
+            return ""
+    except (TypeError, ValueError):
+        pass
+    raw = str(value).strip()
+    if not raw or raw.casefold() in {"nan", "none", "nat", "-"}:
+        return ""
+    # 과거 문구 시트의 1·2 회차 기재 (정규 발송시각 11:30/16:00).
+    if raw in {"1", "1.0", "01", "1회", "1회차", "오전"}:
+        return "11:30"
+    if raw in {"2", "2.0", "02", "2회", "2회차", "오후"}:
+        return "16:00"
+    dot_clock = re.fullmatch(r"(\d{1,2})\.(\d{2})", raw)
+    if dot_clock:
+        h, m = map(int, dot_clock.groups())
+        if 0 <= h < 24 and 0 <= m < 60:
+            return f"{h:02d}:{m:02d}"
+    if "오전" in raw or "오후" in raw:
+        found = re.search(r"(\d{1,2})\s*(?:[:시]\s*(\d{1,2}))?", raw)
+        if found:
+            h, m = int(found.group(1)), int(found.group(2) or 0)
+            if 1 <= h <= 12 and 0 <= m < 60:
+                h = (h % 12) + (12 if "오후" in raw else 0)
+                return f"{h:02d}:{m:02d}"
+    return _v4482_time_key(value)
+
+
+def normalize_message(df: pd.DataFrame | None) -> pd.DataFrame:
+    """문구 시트 8개 열을 원본 이미지와 독립적으로 보존·정규화합니다.
+
+    발송일 / 시간대 / MMS캠페인명 / MMS문구 /
     RCS캠페인명 / RCS문구1 / RCS문구2 / RCS문구3
-    기존 시트의 '캠페인명' 및 'MMS문구'도 계속 지원합니다.
     """
     columns = [
         "캠페인명", "발송일", "시간대", "MMS캠페인명", "MMS문구",
@@ -1647,40 +1715,42 @@ def normalize_message(df: pd.DataFrame | None) -> pd.DataFrame:
     ]
     if df is None or df.empty:
         return pd.DataFrame(columns=columns)
-
     d = df.copy()
-    date_col = first_col(d, ["발송일", "날짜", "일자"])
-    time_col = first_col(d, ["시간대", "발송시간", "시간"])
-    if not date_col or not time_col:
+    header_lookup = {_message_header_key(col): col for col in d.columns}
+    def pick(*names):
+        for name in names:
+            if _message_header_key(name) in header_lookup:
+                return header_lookup[_message_header_key(name)]
+        return None
+    date_col = pick("발송일", "날짜", "일자")
+    time_col = pick("시간대", "발송시간", "발송시각", "시간")
+    if date_col is None or time_col is None:
         return pd.DataFrame(columns=columns)
 
-    names = {
-        "MMS캠페인명": ["MMS캠페인명", "MMS 캠페인명", "캠페인명", "캠페인", "Campaign", "campaign"],
-        "MMS문구": ["MMS문구", "MMS 문구", "발송문구", "문구"],
-        "RCS캠페인명": ["RCS캠페인명", "RCS 캠페인명"],
-        "RCS문구1": ["RCS문구1", "RCS 문구1", "RCS문구 1", "RCS 문구 1"],
-        "RCS문구2": ["RCS문구2", "RCS 문구2", "RCS문구 2", "RCS 문구 2"],
-        "RCS문구3": ["RCS문구3", "RCS 문구3", "RCS문구 3", "RCS 문구 3"],
+    source = {
+        "MMS캠페인명": pick("MMS캠페인명", "캠페인명", "캠페인"),
+        "MMS문구": pick("MMS문구", "발송문구", "문구"),
+        "RCS캠페인명": pick("RCS캠페인명"),
+        "RCS문구1": pick("RCS문구1", "RCS카드1문구", "RCS문구01", "RCS본문1"),
+        "RCS문구2": pick("RCS문구2", "RCS카드2문구", "RCS문구02", "RCS본문2"),
+        "RCS문구3": pick("RCS문구3", "RCS카드3문구", "RCS문구03", "RCS본문3"),
     }
     out = pd.DataFrame(index=d.index)
     out["발송일"] = d[date_col]
-    out["시간대"] = d[time_col].map(_v4482_time_key)
-    for name, candidates in names.items():
-        col = first_col(d, candidates)
-        out[name] = d[col].map(clean_mms_message) if col else ""
-    out["캠페인명"] = out["MMS캠페인명"]  # 기존 주간 문구 연결 코드와 호환
-    out["_msg_date"] = parse_yyyymmdd_date(out["발송일"]).dt.strftime("%Y-%m-%d")
-    out["_msg_time"] = out["시간대"]
-    material_col = first_col(d, ["소재", "소재명"])
-    out["_msg_material"] = (
-        d[material_col].fillna("").astype(str).str.strip() if material_col else ""
-    )
+    out["시간대"] = d[time_col]
+    for name, col in source.items():
+        out[name] = d[col].map(clean_mms_message) if col is not None else ""
+    out["캠페인명"] = out["MMS캠페인명"].where(out["MMS캠페인명"].ne(""), out["RCS캠페인명"])
+    out["_msg_date"] = out["발송일"].map(_message_date_key)
+    out["_msg_time"] = out["시간대"].map(_message_time_key)
+    material_col = pick("소재", "소재명")
+    out["_msg_material"] = d[material_col].map(clean_mms_message) if material_col is not None else ""
     has_content = out[["MMS문구", "RCS문구1", "RCS문구2", "RCS문구3"]].ne("").any(axis=1)
-    out = out.loc[out["_msg_date"].notna() & out["_msg_time"].ne("") & has_content]
-    # 동일 시각의 MMS/RCS는 함께 보존하되, 완전히 동일한 중복 행만 제거합니다.
+    out = out.loc[out["_msg_date"].ne("") & has_content]
+    # 시간대가 잘못 변환되더라도 원본 날짜/문구는 삭제하지 않고 연결 단계에서 진단합니다.
     out = out.drop_duplicates(subset=[
-        "_msg_date", "_msg_time", "_msg_material", "MMS캠페인명",
-        "RCS캠페인명", "MMS문구", "RCS문구1", "RCS문구2", "RCS문구3",
+        "_msg_date", "_msg_time", "_msg_material", "MMS캠페인명", "RCS캠페인명",
+        "MMS문구", "RCS문구1", "RCS문구2", "RCS문구3",
     ], keep="last")
     return out[columns].reset_index(drop=True)
 
@@ -10245,126 +10315,156 @@ def extract_daily_send_message_bundle(
     time_value: str,
     material: str = "",
 ) -> dict:
-    """일일실적 이미지 옆에 표시할 MMS / RCS 1~3 문구를 가져옵니다.
+    """발송일·시간으로 MMS 문구와 RCS 카드 1/2/3 문구를 독립적으로 연결.
 
-    연결 우선순위: 발송일 + 시간대 → 일치하는 소재(있으면) → 캠페인명(있으면).
-    단독/병행 발송 모두 하나의 발송시각에 연결하며, RCS만 있는 행도 유지합니다.
+    새 문구 시트는 소재 구분 없이 한 시각에 MMS+RCS가 같이 들어올 수 있으므로
+    소재명이 다르다는 이유로 다른 발송 유형의 문구를 버리지 않습니다.
     """
     result = {"MMS문구": "", "MMS캠페인명": "", "RCS캠페인명": "",
-              "RCS문구1": "", "RCS문구2": "", "RCS문구3": ""}
-    date_ts = pd.to_datetime(selected_date, errors="coerce")
-    date_key = date_ts.strftime("%Y-%m-%d") if pd.notna(date_ts) else ""
-    time_key = _v4482_time_key(time_value)
+              "RCS문구1": "", "RCS문구2": "", "RCS문구3": "", "_diagnostic": ""}
+    date_key = _message_date_key(selected_date)
+    time_key = _message_time_key(time_value)
     work = messages_df.copy() if isinstance(messages_df, pd.DataFrame) else pd.DataFrame()
-    if not work.empty and date_key and time_key:
-        if "_msg_date" not in work.columns or "_msg_time" not in work.columns:
-            work = normalize_message(work)
-        work = work.loc[
-            work["_msg_date"].astype(str).eq(date_key)
-            & work["_msg_time"].map(_v4482_time_key).eq(time_key)
-        ].copy()
-        # 메시지 시트에 소재가 있으면 우선 일치하는 소재를 사용합니다.
-        if material and "_msg_material" in work.columns:
-            match_material = work.loc[
-                work["_msg_material"].fillna("").astype(str).str.strip().eq(str(material).strip())
-            ]
-            if not match_material.empty:
-                work = match_material
-    else:
-        work = pd.DataFrame()
+    if work.empty:
+        result["_diagnostic"] = "문구 시트가 비어 있거나 연결되지 않았습니다. 구글시트 새로고침과 '문구' 탭을 확인해주세요."
+        return result
+    if not {"_msg_date", "_msg_time", "MMS문구", "RCS문구1", "RCS문구2", "RCS문구3"}.issubset(work.columns):
+        work = normalize_message(work)
+    if work.empty:
+        result["_diagnostic"] = "문구 시트의 발송일·시간대·MMS문구·RCS문구1~3 열을 인식하지 못했습니다."
+        return result
+    day_rows = work.loc[work["_msg_date"].astype(str).eq(date_key)].copy()
+    if day_rows.empty:
+        result["_diagnostic"] = f"문구 시트에 {date_key} 날짜의 문구가 없습니다."
+        return result
+    work = day_rows.loc[day_rows["_msg_time"].map(_message_time_key).eq(time_key)].copy()
+    if work.empty:
+        # 원본 시간대가 비어 있는 단일 시각 데이터만 안전하게 복원합니다.
+        distinct_times = day_rows["_msg_time"].dropna().astype(str).unique().tolist()
+        if len(distinct_times) == 1 and distinct_times[0] == "":
+            work = day_rows.copy()
+        else:
+            readable = ", ".join(t for t in distinct_times if t) or "없음"
+            result["_diagnostic"] = (
+                f"문구 시트에서 {date_key} {time_key} 문구를 찾지 못했습니다. "
+                f"문구 시트에 등록된 시간대: {readable}"
+            )
+            return result
 
     send_campaigns = set()
     if isinstance(send_rows_df, pd.DataFrame) and not send_rows_df.empty:
         campaign_col = first_col(send_rows_df, ["캠페인명", "캠페인"])
         if campaign_col:
             send_campaigns = {
-                str(value).strip().casefold()
-                for value in send_rows_df[campaign_col].dropna()
-                if str(value).strip()
+                str(v).strip().casefold()
+                for v in send_rows_df[campaign_col].dropna()
+                if str(v).strip()
             }
 
-    def choose_row(content_cols: list[str], campaign_col: str):
-        if work.empty or not set(content_cols).issubset(work.columns):
-            return None
+    def choose_rows(content_cols: list[str], campaign_col: str) -> pd.DataFrame:
+        # 소재 구분은 MMS/RCS 병행 발송 시 달라질 수 있어서 종류별로 후보를 각각 확보합니다.
         candidates = work.loc[work[content_cols].fillna("").astype(str).ne("").any(axis=1)].copy()
         if candidates.empty:
-            return None
+            return candidates
         if send_campaigns and campaign_col in candidates.columns:
-            matching = candidates.loc[
-                candidates[campaign_col].fillna("").astype(str).str.strip().str.casefold().isin(send_campaigns)
-            ]
-            if not matching.empty:
-                candidates = matching
-            elif len(candidates) > 1:
-                # 다른 캠페인이 여러 개일 때 날짜·시간만으로 임의 연결하지 않습니다.
-                unnamed = candidates.loc[candidates[campaign_col].fillna("").astype(str).str.strip().eq("")]
-                if not unnamed.empty:
-                    candidates = unnamed
-                else:
-                    return None
-        return candidates.iloc[-1]
+            names = candidates[campaign_col].fillna("").astype(str).str.strip().str.casefold()
+            exact = candidates.loc[names.isin(send_campaigns)]
+            if not exact.empty:
+                return exact
+        if material and "_msg_material" in candidates.columns:
+            names = candidates["_msg_material"].fillna("").astype(str).str.strip()
+            # 소재가 정확히 들어 있는 행에서만 사용하되, 병행 발송의 다른 채널 문구가
+            # 소재 미일치라는 이유로 잘리지 않도록 단일 후보는 그대로 보존합니다.
+            material_match = candidates.loc[names.eq(str(material).strip())]
+            if not material_match.empty:
+                return material_match
+        return candidates
 
-    mms_row = choose_row(["MMS문구"], "MMS캠페인명")
-    if mms_row is not None:
-        result["MMS문구"] = clean_mms_message(mms_row.get("MMS문구"))
-        result["MMS캠페인명"] = clean_mms_message(mms_row.get("MMS캠페인명"))
-    rcs_row = choose_row(["RCS문구1", "RCS문구2", "RCS문구3"], "RCS캠페인명")
-    if rcs_row is not None:
-        for name in ["RCS문구1", "RCS문구2", "RCS문구3"]:
-            result[name] = clean_mms_message(rcs_row.get(name))
-        result["RCS캠페인명"] = clean_mms_message(rcs_row.get("RCS캠페인명"))
+    mms_rows = choose_rows(["MMS문구"], "MMS캠페인명")
+    if not mms_rows.empty:
+        distinct_mms = [v for v in dict.fromkeys(
+            clean_mms_message(v) for v in mms_rows["MMS문구"].tolist()
+        ) if v]
+        if len(distinct_mms) == 1:
+            result["MMS문구"] = distinct_mms[0]
+            result["MMS캠페인명"] = clean_mms_message(mms_rows.iloc[-1].get("MMS캠페인명"))
+        elif len(distinct_mms) > 1:
+            result["_diagnostic"] = "동일 시간대에 서로 다른 MMS 문구가 여러 개 있어 캠페인명 확인이 필요합니다."
 
-    # 기존 MMS 문구 RAW의 직접 입력 방식도 계속 지원합니다.
+    rcs_rows = choose_rows(["RCS문구1", "RCS문구2", "RCS문구3"], "RCS캠페인명")
+    if not rcs_rows.empty:
+        for col in ["RCS문구1", "RCS문구2", "RCS문구3"]:
+            values = [v for v in dict.fromkeys(
+                clean_mms_message(v) for v in rcs_rows[col].tolist()
+            ) if v]
+            if len(values) == 1:
+                result[col] = values[0]
+            elif len(values) > 1:
+                result["_diagnostic"] = (
+                    f"동일 시간대 {col}가 여러 개입니다. RCS 캠페인명을 확인해주세요."
+                )
+        result["RCS캠페인명"] = clean_mms_message(rcs_rows.iloc[-1].get("RCS캠페인명"))
+
     if not result["MMS문구"] and isinstance(send_rows_df, pd.DataFrame) and not send_rows_df.empty:
-        explicit_channels = _weekly_kpi_channel_series(send_rows_df)
-        if explicit_channels.eq("MMS").any():
-            mms_row = send_rows_df.loc[explicit_channels.eq("MMS")].iloc[0]
-            result["MMS문구"] = extract_mms_message(matched, mms_row, None)
+        # 구형 소재 RAW에 직접 입력된 MMS 문구는 보조 경로로만 사용합니다.
+        candidate_col = first_col(send_rows_df, ["MMS문구", "MMS 문구"])
+        if candidate_col:
+            values = [clean_mms_message(v) for v in send_rows_df[candidate_col].tolist()]
+            result["MMS문구"] = next((v for v in values if v), "")
+    if not any(result[name] for name in ["MMS문구", "RCS문구1", "RCS문구2", "RCS문구3"]):
+        if not result["_diagnostic"]:
+            result["_diagnostic"] = "해당 발송일·시간대의 MMS/RCS 문구가 비어 있습니다."
     return result
 
 
 def render_daily_send_message_html(bundle: dict, image_index: int = 0, image_count: int = 0) -> str:
-    """기존 이미지는 그대로 두고 MMS/RCS 문구만 안전하게 렌더링합니다.
-
-    이미지 개수와 RCS 문구 개수가 일치할 때만 이미지 이동에 맞춰 문구를 변경합니다.
-    개수가 다르면 잘못 짝짓지 않고 RCS문구1~3을 모두 보여줍니다.
-    """
+    """MMS 문구와 RCS 1~3 카드 문구를 함께 표시하고 현재 이미지의 카드만 강조."""
     def escaped_text(value):
         return _html.escape(str(value or "").lstrip()).replace("\n", "<br>")
 
-    sections = []
     mms = str(bundle.get("MMS문구", "") or "")
-    if mms:
+    rcs = [(i, str(bundle.get(f"RCS문구{i}", "") or "")) for i in range(1, 4)]
+    sections = []
+    if mms.strip():
         sections.append(
             '<div style="font-size:13px;font-weight:800;color:#2859bb;margin-bottom:8px">MMS 문구</div>'
             f'<div style="white-space:normal;line-height:1.65">{escaped_text(mms)}</div>'
         )
 
-    rcs = [
-        (idx, str(bundle.get(f"RCS문구{idx}", "") or ""))
-        for idx in range(1, 4) if str(bundle.get(f"RCS문구{idx}", "") or "").strip()
-    ]
-    if rcs:
-        # 3장짜리 RCS 캐러셀 이미지라면 이전/다음 버튼을 누를 때 문구도 1→2→3으로 이동.
-        slide_sync = image_count > 1 and image_count == len(rcs)
-        shown = [rcs[min(max(int(image_index), 0), len(rcs)-1)]] if slide_sync else rcs
+    if any(v.strip() for _, v in rcs):
+        # RCS 3장 또는 MMS 1장+RCS 3장인 경우에만 이미지 순서와 카드 번호를 연동.
+        current_card = None
+        if image_count == 3:
+            current_card = int(image_index) + 1
+        elif image_count == 4 and mms.strip():
+            current_card = int(image_index)  # 첫 번째 이미지=MMS, 이후 RCS 1~3
         cards = []
-        for i, msg in shown:
+        for i, msg in rcs:
+            if not msg.strip():
+                continue
+            active = current_card == i
+            background = "#eef4ff" if active else "#f8fafc"
+            border = "#93b4ff" if active else "#e4e8ef"
             cards.append(
-                f'<div style="font-size:12px;font-weight:750;color:#334155;margin-bottom:5px">RCS 문구{i}</div>'
-                f'<div style="white-space:normal;line-height:1.65">{escaped_text(msg)}</div>'
+                f'<div style="background:{background};border:1px solid {border};padding:9px 11px;border-radius:8px">'
+                f'<div style="font-size:12px;font-weight:800;color:#334155;margin-bottom:5px">RCS 카드 {i} 문구</div>'
+                f'<div style="white-space:normal;line-height:1.65">{escaped_text(msg)}</div></div>'
             )
-        rcs_body = '<div style="margin-top:12px;padding-top:12px;border-top:1px solid #e4e8ef">' if mms else '<div>'
+        margin_top = "margin-top:12px;padding-top:12px;border-top:1px solid #e4e8ef;" if mms.strip() else ""
         sections.append(
-            rcs_body
-            + '<div style="font-size:13px;font-weight:800;color:#2859bb;margin-bottom:8px">RCS 문구</div>'
-            + '<div style="display:grid;gap:12px">' + ''.join(f'<div>{item}</div>' for item in cards) + '</div>'
-            + (f'<div style="color:#6b7280;font-size:11px;margin-top:9px">이미지 {int(image_index)+1} / {image_count} · 문구 연동</div>' if slide_sync else '')
-            + '</div>'
+            f'<div style="{margin_top}">'
+            '<div style="font-size:13px;font-weight:800;color:#2859bb;margin-bottom:8px">RCS 카드별 문구</div>'
+            + '<div style="display:grid;gap:8px">' + ''.join(cards) + '</div></div>'
         )
 
     if not sections:
-        return '<div style="color:#6b7280">선택한 발송일·시간대에 등록된 MMS/RCS 문구가 없습니다.</div>'
+        note = escaped_text(bundle.get("_diagnostic", "") or "문구가 연결되지 않았습니다.")
+        return f'<div style="color:#6b7280">{note}</div>'
+    if bundle.get("_diagnostic"):
+        sections.append(
+            '<div style="font-size:11px;color:#9a6700;margin-top:10px">'
+            + escaped_text(bundle["_diagnostic"]) + '</div>'
+        )
     return ''.join(sections)
 
 
