@@ -10417,55 +10417,65 @@ def extract_daily_send_message_bundle(
     return result
 
 
-def render_daily_send_message_html(bundle: dict, image_index: int = 0, image_count: int = 0) -> str:
-    """MMS 문구와 RCS 1~3 카드 문구를 함께 표시하고 현재 이미지의 카드만 강조."""
-    def escaped_text(value):
-        return _html.escape(str(value or "").lstrip()).replace("\n", "<br>")
+def daily_send_message_pages(bundle: dict) -> list[tuple[str, str]]:
+    """일일실적 문구를 MMS 1개 + RCS 카드별 1개씩 페이지로 구성합니다."""
+    pages = []
+    mms = str(bundle.get("MMS문구", "") or "").strip()
+    if mms:
+        pages.append(("MMS 문구", mms))
+    for i in range(1, 4):
+        rcs = str(bundle.get(f"RCS문구{i}", "") or "").strip()
+        if rcs:
+            pages.append((f"RCS 카드 {i} 문구", rcs))
+    return pages
 
-    mms = str(bundle.get("MMS문구", "") or "")
-    rcs = [(i, str(bundle.get(f"RCS문구{i}", "") or "")) for i in range(1, 4)]
-    sections = []
-    if mms.strip():
-        sections.append(
-            '<div style="font-size:13px;font-weight:800;color:#2859bb;margin-bottom:8px">MMS 문구</div>'
-            f'<div style="white-space:normal;line-height:1.65">{escaped_text(mms)}</div>'
-        )
 
-    if any(v.strip() for _, v in rcs):
-        # RCS 3장 또는 MMS 1장+RCS 3장인 경우에만 이미지 순서와 카드 번호를 연동.
-        current_card = None
-        if image_count == 3:
-            current_card = int(image_index) + 1
-        elif image_count == 4 and mms.strip():
-            current_card = int(image_index)  # 첫 번째 이미지=MMS, 이후 RCS 1~3
-        cards = []
-        for i, msg in rcs:
-            if not msg.strip():
-                continue
-            active = current_card == i
-            background = "#eef4ff" if active else "#f8fafc"
-            border = "#93b4ff" if active else "#e4e8ef"
-            cards.append(
-                f'<div style="background:{background};border:1px solid {border};padding:9px 11px;border-radius:8px">'
-                f'<div style="font-size:12px;font-weight:800;color:#334155;margin-bottom:5px">RCS 카드 {i} 문구</div>'
-                f'<div style="white-space:normal;line-height:1.65">{escaped_text(msg)}</div></div>'
-            )
-        margin_top = "margin-top:12px;padding-top:12px;border-top:1px solid #e4e8ef;" if mms.strip() else ""
-        sections.append(
-            f'<div style="{margin_top}">'
-            '<div style="font-size:13px;font-weight:800;color:#2859bb;margin-bottom:8px">RCS 카드별 문구</div>'
-            + '<div style="display:grid;gap:8px">' + ''.join(cards) + '</div></div>'
-        )
+def daily_message_index_for_image(bundle: dict, image_index: int, image_count: int) -> int:
+    """이미지 수에 맞는 문구 페이지 선택 (3장의 RCS 이미지 + MMS 문구 예외 포함)."""
+    pages = daily_send_message_pages(bundle)
+    if not pages:
+        return 0
+    has_mms = bool(str(bundle.get("MMS문구", "") or "").strip())
+    rcs_count = sum(bool(str(bundle.get(f"RCS문구{i}", "") or "").strip()) for i in range(1, 4))
+    if has_mms and rcs_count and image_count == rcs_count:
+        # MMS+RCS 문구 4개지만 이미지가 RCS 3장뿐이면 첫 이미지부터 RCS 1~3 매칭.
+        # MMS 원문은 별도의 문구 화살표에서 볼 수 있습니다.
+        return min(max(0, int(image_index) + 1), len(pages) - 1)
+    return min(max(0, int(image_index)), len(pages) - 1)
 
-    if not sections:
-        note = escaped_text(bundle.get("_diagnostic", "") or "문구가 연결되지 않았습니다.")
-        return f'<div style="color:#6b7280">{note}</div>'
+
+def render_daily_send_message_html(
+    bundle: dict,
+    image_index: int = 0,
+    image_count: int = 0,
+    message_index: int | None = None,
+) -> str:
+    """현재 선택된 이미지/문구 페이지에 해당하는 MMS 또는 RCS 문구 하나만 표시합니다."""
+    pages = daily_send_message_pages(bundle)
+    if not pages:
+        note = str(bundle.get("_diagnostic", "") or "문구가 연결되지 않았습니다.")
+        return f'<div style="color:#6b7280">{_html.escape(note)}</div>'
+
+    # 이미지와 문구 수가 같으면 이미지 화살표에 바로 따라갑니다.
+    # 다를 때는 별도 문구 화살표로 누락 없이 모든 페이지를 볼 수 있게 합니다.
+    selected = image_index if message_index is None else message_index
+    selected = max(0, min(int(selected), len(pages) - 1))
+    title, message = pages[selected]
+    safe_title = _html.escape(title)
+    safe_message = _html.escape(message).replace("\n", "<br>")
+    body = (
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px">'
+        f'<div style="font-size:13px;font-weight:800;color:#2859bb">{safe_title}</div>'
+        f'<div style="color:#64748b;font-size:12px;white-space:nowrap">{selected + 1} / {len(pages)}</div>'
+        '</div>'
+        f'<div style="white-space:normal;line-height:1.75;overflow-wrap:anywhere">{safe_message}</div>'
+    )
     if bundle.get("_diagnostic"):
-        sections.append(
+        body += (
             '<div style="font-size:11px;color:#9a6700;margin-top:10px">'
-            + escaped_text(bundle["_diagnostic"]) + '</div>'
+            + _html.escape(str(bundle["_diagnostic"])) + '</div>'
         )
-    return ''.join(sections)
+    return body
 
 
 def format_discount_percent(x):
@@ -18290,37 +18300,71 @@ elif menu == "일일실적":
             f"{hashlib.md5(f'{time_value}|{material}'.encode('utf-8')).hexdigest()[:8]}"
         )
         image_count = len(image_paths)
+        message_count = len(daily_send_message_pages(daily_messages))
+        message_state_key = f"{image_state_key}_message"
+
         current_image_index = int(st.session_state.get(image_state_key, 0) or 0)
-        if image_count <= 0:
-            current_image_index = 0
-        elif current_image_index >= image_count or current_image_index < 0:
+        if image_count <= 0 or current_image_index < 0 or current_image_index >= image_count:
             current_image_index = 0
         st.session_state[image_state_key] = current_image_index
 
-        # 캐러셀처럼 한 소재에 이미지가 여러 장이면 이전/다음 버튼으로 순환합니다.
-        if image_count > 1:
-            control_left, _ = st.columns([1, 1.35])
+        current_message_index = int(st.session_state.get(
+            message_state_key,
+            daily_message_index_for_image(daily_messages, current_image_index, image_count),
+        ) or 0)
+        if message_count <= 0 or current_message_index < 0 or current_message_index >= message_count:
+            current_message_index = 0
+
+        # 한 줄짜리 내비게이션. 이미지/문구 개수가 같으면 하나의 화살표로 동시에 이동합니다.
+        # 다른 경우에는 문구 화살표를 추가하여 모든 카드 문구를 조회할 수 있게 합니다.
+        if image_count > 1 or (message_count > 1 and message_count != image_count):
+            control_left, control_right = st.columns([1, 1.35])
+            image_changed = False
             with control_left:
-                prev_col, index_col, next_col = st.columns([1, 1.2, 1])
-                prev_clicked = prev_col.button(
-                    "◀ 이전",
-                    key=f"{image_state_key}_prev",
-                    use_container_width=True,
+                if image_count > 1:
+                    prev_col, index_col, next_col = st.columns([1, 1.2, 1])
+                    prev_clicked = prev_col.button(
+                        "◀ 이전", key=f"{image_state_key}_prev", use_container_width=True,
+                    )
+                    next_clicked = next_col.button(
+                        "다음 ▶", key=f"{image_state_key}_next", use_container_width=True,
+                    )
+                    if prev_clicked:
+                        current_image_index = (current_image_index - 1) % image_count
+                        image_changed = True
+                    elif next_clicked:
+                        current_image_index = (current_image_index + 1) % image_count
+                        image_changed = True
+                    st.session_state[image_state_key] = current_image_index
+                    index_col.markdown(
+                        f"<div style='text-align:center; padding-top:0.55rem; font-weight:700;'>"
+                        f"{current_image_index + 1} / {image_count}</div>",
+                        unsafe_allow_html=True,
+                    )
+
+            if image_changed and message_count:
+                # 이미지 화살표 클릭 시 오른쪽 문구도 현재 이미지에 맞춰 전환합니다.
+                current_message_index = daily_message_index_for_image(
+                    daily_messages, current_image_index, image_count,
                 )
-                next_clicked = next_col.button(
-                    "다음 ▶",
-                    key=f"{image_state_key}_next",
-                    use_container_width=True,
-                )
-                if prev_clicked:
-                    current_image_index = (current_image_index - 1) % image_count
-                elif next_clicked:
-                    current_image_index = (current_image_index + 1) % image_count
-                st.session_state[image_state_key] = current_image_index
-                index_col.markdown(
-                    f"<div style='text-align:center; padding-top:0.55rem; font-weight:700;'>{current_image_index + 1} / {image_count}</div>",
-                    unsafe_allow_html=True,
-                )
+
+            if message_count > 1 and message_count != image_count:
+                with control_right:
+                    msg_prev, msg_position, msg_next = st.columns([1, 1.2, 1])
+                    if msg_prev.button("◀ 문구", key=f"{message_state_key}_prev", use_container_width=True):
+                        current_message_index = (current_message_index - 1) % message_count
+                    if msg_next.button("문구 ▶", key=f"{message_state_key}_next", use_container_width=True):
+                        current_message_index = (current_message_index + 1) % message_count
+                    msg_position.markdown(
+                        f"<div style='text-align:center; padding-top:0.55rem; font-weight:700;'>"
+                        f"{current_message_index + 1} / {message_count}</div>",
+                        unsafe_allow_html=True,
+                    )
+            elif message_count:
+                # 이미지와 문구 개수가 일치할 때는 언제나 동일한 순서를 유지합니다.
+                current_message_index = current_image_index
+
+        st.session_state[message_state_key] = current_message_index
 
         image_path = image_paths[current_image_index] if image_count else None
         if image_path is not None:
@@ -18342,7 +18386,7 @@ elif menu == "일일실적":
 
         # MMS 단독 / RCS 단독 / 병행 발송을 모두 지원하며 이미지 순서는 변경하지 않습니다.
         message_body = render_daily_send_message_html(
-            daily_messages, current_image_index, image_count,
+            daily_messages, current_image_index, image_count, current_message_index,
         )
 
         # 같은 HTML Grid 안에서 렌더링해 좌우 카드가 항상 동일한 세로 높이를 사용합니다.
