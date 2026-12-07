@@ -1434,37 +1434,42 @@ def normalize_send(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def normalize_message(df: pd.DataFrame | None) -> pd.DataFrame:
-    """문구 시트의 발송일·시간대를 실제 문구 연결키로 정규화합니다."""
+    """문구 탭의 MMS/RCS 전용 캠페인명과 문구를 발송일·시간대·소재로 연결합니다."""
+    columns = [
+        "캠페인명", "MMS캠페인명", "MMS문구", "RCS캠페인명",
+        "RCS문구1", "RCS문구2", "RCS문구3", "발송일", "시간대",
+        "_msg_date", "_msg_time", "_msg_material",
+    ]
     if df is None or df.empty:
-        return pd.DataFrame(columns=["캠페인명", "발송일", "시간대", "MMS문구", "_msg_date", "_msg_time", "_msg_material"])
-
+        return pd.DataFrame(columns=columns)
     d = df.copy()
-    campaign_col = first_col(d, ["캠페인명", "캠페인", "Campaign", "campaign"])
     date_col = first_col(d, ["발송일", "날짜", "일자"])
     time_col = first_col(d, ["시간대", "발송시간", "시간"])
-    material_col = first_col(d, ["소재", "소재명"])
-    message_col = first_col(d, ["MMS문구", "MMS 문구", "발송문구", "문구"])
-
-    if date_col is None or time_col is None or message_col is None:
-        return pd.DataFrame(columns=["캠페인명", "발송일", "시간대", "MMS문구", "_msg_date", "_msg_time", "_msg_material"])
-
+    if date_col is None or time_col is None:
+        return pd.DataFrame(columns=columns)
     out = pd.DataFrame(index=d.index)
-    out["캠페인명"] = d[campaign_col].fillna("").astype(str).str.strip() if campaign_col else ""
+    col_aliases = {
+        "캠페인명": ["캠페인명", "캠페인", "Campaign", "campaign"],
+        "MMS캠페인명": ["MMS캠페인명", "MMS 캠페인명"],
+        "MMS문구": ["MMS문구", "MMS 문구", "발송문구", "문구"],
+        "RCS캠페인명": ["RCS캠페인명", "RCS 캠페인명"],
+        "RCS문구1": ["RCS문구1", "RCS 문구1"],
+        "RCS문구2": ["RCS문구2", "RCS 문구2"],
+        "RCS문구3": ["RCS문구3", "RCS 문구3"],
+    }
+    for column, aliases in col_aliases.items():
+        found = first_col(d, aliases)
+        out[column] = d[found].apply(clean_mms_message) if found else ""
     out["발송일"] = d[date_col]
     out["시간대"] = d[time_col].map(_v4482_time_key)
-    out["MMS문구"] = d[message_col]
-    out["MMS문구"] = out["MMS문구"].apply(
-        clean_mms_message if "clean_mms_message" in globals() else lambda x: str(x)
-    )
+    material_col = first_col(d, ["소재", "소재명"])
+    out["_msg_material"] = d[material_col].fillna("").astype(str).str.strip() if material_col else ""
     out["_msg_date"] = parse_yyyymmdd_date(out["발송일"]).dt.strftime("%Y-%m-%d")
     out["_msg_time"] = out["시간대"]
-    out["_msg_material"] = (
-        d[material_col].fillna("").astype(str).str.strip() if material_col else ""
-    )
-    out = out[
-        out["_msg_date"].notna() & out["_msg_time"].ne("") & out["MMS문구"].ne("")
-    ].drop_duplicates(["_msg_date", "_msg_time", "_msg_material"], keep="last")
-    return out.reset_index(drop=True)
+    has_message = out[["MMS문구", "RCS문구1", "RCS문구2", "RCS문구3"]].ne("").any(axis=1)
+    out = out[out["_msg_date"].notna() & out["_msg_time"].ne("") & has_message]
+    return out.drop_duplicates(["_msg_date", "_msg_time", "_msg_material"], keep="last").reset_index(drop=True)
+
 
 def normalize_lowest(df: pd.DataFrame | None) -> pd.DataFrame:
     """선택적인 '최저가' 시트를 정규화합니다."""
@@ -9596,6 +9601,45 @@ def clean_mms_message(value) -> str:
     return stripped.strip("\r\n")
 
 
+def _asset_channel_messages(send_row: pd.Series, messages_df: pd.DataFrame | None) -> dict:
+    """선택한 발송 회차와 일치하는 MMS/RCS 문구를 각각 반환합니다."""
+    result = {"MMS": {"campaign": "", "messages": []}, "RCS": {"campaign": "", "messages": []}}
+    date = pd.to_datetime(send_row.get("_date"), errors="coerce")
+    date_key = date.strftime("%Y-%m-%d") if pd.notna(date) else ""
+    time_key = _daily_row_time(send_row)
+    material = clean_identifier_value(send_row.get("소재", ""))
+    if messages_df is not None and not messages_df.empty and date_key and time_key:
+        work = messages_df.copy()
+        work = work[work["_msg_date"].astype(str).eq(date_key) & work["_msg_time"].map(_v4482_time_key).eq(time_key)]
+        if material and "_msg_material" in work.columns:
+            material_match = work[work["_msg_material"].fillna("").astype(str).str.strip().eq(material)]
+            if not material_match.empty:
+                work = material_match
+        if not work.empty:
+            row = work.iloc[-1]
+            for channel in ["MMS", "RCS"]:
+                camp = clean_mms_message(row.get(f"{channel}캠페인명", ""))
+                if not camp:
+                    camp = clean_mms_message(row.get("캠페인명", ""))
+                result[channel]["campaign"] = camp
+            mms_text = clean_mms_message(row.get("MMS문구", ""))
+            if mms_text:
+                result["MMS"]["messages"] = [mms_text]
+            result["RCS"]["messages"] = [
+                clean_mms_message(row.get(f"RCS문구{i}", "")) for i in range(1, 4)
+            ]
+            result["RCS"]["messages"] = [v for v in result["RCS"]["messages"] if v]
+    return result
+
+
+def _split_mms_rcs_images(image_paths: list[Path]) -> dict:
+    """기본 파일은 MMS, 같은 이름 끝에 _1/_2/_3을 붙인 파일은 RCS."""
+    paths = sorted(image_paths, key=_daily_image_natural_key)
+    rcs = [p for p in paths if re.search(r"_[123]$", p.stem)]
+    mms = [p for p in paths if p not in rcs]
+    return {"MMS": mms, "RCS": rcs}
+
+
 def extract_mms_message(
     matched: pd.DataFrame,
     send_row: pd.Series,
@@ -10737,6 +10781,8 @@ def _build_weekly_send_carousel_items(
 
         asset_key = daily_asset_key(send_date, time_value, slot_index=slot)
         image_paths = find_daily_images(asset_key)
+        channel_messages = _asset_channel_messages(send_row, messages_df)
+        channel_images = _split_mms_rcs_images(image_paths)
         message_text = extract_mms_message(matched, send_row, messages_df)
         product_view = _weekly_send_carousel_product_view(matched)
 
@@ -10767,6 +10813,8 @@ def _build_weekly_send_carousel_items(
             "target": " / ".join(target_labels),
             "asset_key": asset_key,
             "image_paths": image_paths,
+            "channel_images": channel_images,
+            "channel_messages": channel_messages,
             "message_text": message_text,
             "product_view": product_view,
         })
@@ -10911,7 +10959,7 @@ def render_monthly_send_carousel(
         st.info(f"선택 기간의 {send_type} 발송 소재가 없습니다.")
         return
 
-    state_key = f"monthly_send_carousel_index_{selected_year}_{selected_month}"
+    state_key = f"monthly_send_carousel_index_{selected_year}_{selected_month}_{send_type}"
     current_index = int(st.session_state.get(state_key, 0) or 0)
     if current_index < 0 or current_index >= len(items):
         current_index = 0
@@ -10935,92 +10983,78 @@ def render_monthly_send_carousel(
         unsafe_allow_html=True,
     )
 
-    image_col, message_col, table_col = st.columns([1.15, 1.15, 3.0], gap="small")
-
-    with image_col:
-        st.markdown("**발송 이미지**")
-        image_paths = item["image_paths"]
-        image_state_key = (
-            f"monthly_send_image_index_{selected_year}_{selected_month}_"
-            f"{current_index}_{item['asset_key']}"
-        )
-        image_index = int(st.session_state.get(image_state_key, 0) or 0)
-        if image_index < 0 or image_index >= len(image_paths):
-            image_index = 0
-
-        if len(image_paths) > 1:
-            image_prev, image_count, image_next = st.columns([0.75, 1.0, 0.75], gap="small")
-            if image_prev.button("◀", key=f"{image_state_key}_prev", use_container_width=True):
-                image_index = (image_index - 1) % len(image_paths)
-            if image_next.button("▶", key=f"{image_state_key}_next", use_container_width=True):
-                image_index = (image_index + 1) % len(image_paths)
-            image_count.markdown(
-                f"<div style='text-align:center; padding-top:0.45rem; font-weight:800;'>"
-                f"{image_index + 1} / {len(image_paths)}</div>",
+    # 필터 전체: MMS와 RCS 모두 표시 / 단독 필터: 해당 유형만 표시합니다.
+    visible_channels = ["MMS", "RCS"] if send_type == "전체" else [send_type]
+    for channel in visible_channels:
+        channel_images = item.get("channel_images", {}).get(channel, [])
+        channel_info = item.get("channel_messages", {}).get(channel, {})
+        channel_texts = channel_info.get("messages", [])
+        if not channel_texts and channel == "MMS" and item.get("message_text"):
+            channel_texts = [item["message_text"]]
+        # 전체 보기에서는 실제 소재/문구가 있는 채널만 노출합니다.
+        if send_type == "전체" and not channel_images and not channel_texts:
+            continue
+        st.markdown(f"**{channel} 발송 이미지 · 문구**")
+        image_col, message_col = st.columns([1.15, 1.65], gap="small")
+        with image_col:
+            image_state_key = (
+                f"monthly_channel_image_{selected_year}_{selected_month}_"
+                f"{send_type}_{current_index}_{item['asset_key']}_{channel}"
+            )
+            image_index = int(st.session_state.get(image_state_key, 0) or 0)
+            if image_index < 0 or image_index >= len(channel_images):
+                image_index = 0
+            if len(channel_images) > 1:
+                prev_col, count_col, next_col = st.columns([0.75, 1, 0.75], gap="small")
+                if prev_col.button("◀", key=f"{image_state_key}_prev", use_container_width=True):
+                    image_index = (image_index - 1) % len(channel_images)
+                if next_col.button("▶", key=f"{image_state_key}_next", use_container_width=True):
+                    image_index = (image_index + 1) % len(channel_images)
+                count_col.markdown(
+                    f"<div style='text-align:center; padding-top:0.45rem; font-weight:800;'>"
+                    f"{image_index + 1} / {len(channel_images)}</div>",
+                    unsafe_allow_html=True,
+                )
+            st.session_state[image_state_key] = image_index
+            image_path = channel_images[image_index] if channel_images else None
+            if image_path is not None:
+                try:
+                    modified_ns = image_path.stat().st_mtime_ns
+                except OSError:
+                    modified_ns = 0
+                mime, encoded = _encode_daily_image_cached(str(image_path), modified_ns)
+                image_body = (
+                    f'<img src="data:{mime};base64,{encoded}" '
+                    f'alt="{_html.escape(image_path.name)}">'
+                )
+            else:
+                image_body = '<div class="asset-empty">연결된 이미지가 없습니다.</div>'
+            st.markdown(
+                f'<div class="asset-card asset-image-card" style="height:390px; min-height:390px;">{image_body}</div>',
                 unsafe_allow_html=True,
             )
-        st.session_state[image_state_key] = image_index
-
-        image_path = image_paths[image_index] if image_paths else None
-        if image_path is not None:
-            try:
-                modified_ns = image_path.stat().st_mtime_ns
-            except OSError:
-                modified_ns = 0
-            mime, encoded = _encode_daily_image_cached(str(image_path), modified_ns)
-            image_body = (
-                f'<img src="data:{mime};base64,{encoded}" '
-                f'alt="{_html.escape(image_path.name)}">'
+        with message_col:
+            campaign = channel_info.get("campaign", "")
+            message_parts = []
+            if campaign:
+                message_parts.append(f"캠페인명  {campaign}")
+            if channel == "RCS":
+                message_parts.extend(f"문구{i}  {value}" for i, value in enumerate(channel_texts, 1))
+            else:
+                message_parts.extend(channel_texts)
+            message_body = (
+                _html.escape("\n\n".join(message_parts)).replace("\n", "<br>")
+                if message_parts else f"연결된 {channel} 문구가 없습니다."
             )
-        else:
-            image_body = (
-                '<div class="asset-empty">images 폴더에<br>'
-                + _html.escape(f"{item['asset_key']}로 연결되는 이미지가 없습니다.")
-                + '</div>'
+            st.markdown(
+                '<div class="asset-card asset-message-card weekly-message-card" '
+                'style="min-height:390px; max-height:390px; overflow-y:auto;">'
+                f'{message_body}</div>',
+                unsafe_allow_html=True,
             )
-        st.markdown(
-            f'<div class="asset-card asset-image-card" style="height:390px; min-height:390px;">{image_body}</div>',
-            unsafe_allow_html=True,
-        )
 
-    with message_col:
-        st.markdown("**RCS 문구**" if send_type == "RCS" else "**MMS 문구**")
-        message_text = str(item["message_text"] or "").lstrip()
-        if send_type == "RCS":
-            # 문구 시트에는 MMS 문구만 있는 경우가 있습니다. RCS 원문은
-            # RCS 발송 RAW에 명시된 필드에서만 사용해 서로 잘못 연결하지 않습니다.
-            message_text = ""
-            for _col in ["RCS문구", "RCS 문구", "RCS본문", "RCS 본문", "메시지본문", "본문", "발송문구", "문구", "MMS문구", "MMS 문구"]:
-                _value = item["send_row"].get(_col, "")
-                if pd.notna(_value) and str(_value).strip():
-                    message_text = str(_value).strip()
-                    break
-            if not message_text and messages_df is not None and not messages_df.empty:
-                # 문구 RAW가 실제 RCS 소재명과 일치할 때만 문구를 연결합니다.
-                # 시간만 같다는 이유로 다른 MMS 문구를 가져오지 않습니다.
-                _asset_material = str(item.get("material", "") or "").strip()
-                _asset_date = date_text
-                if _asset_material and {"_msg_material", "_msg_date", "_msg_time", "MMS문구"}.issubset(messages_df.columns):
-                    _matched_msg = messages_df[
-                        messages_df["_msg_date"].astype(str).eq(_asset_date)
-                        & messages_df["_msg_time"].map(_v4482_time_key).eq(item.get("time", ""))
-                        & messages_df["_msg_material"].fillna("").astype(str).str.strip().eq(_asset_material)
-                    ]
-                    for _value in _matched_msg["MMS문구"].tolist():
-                        _text = clean_mms_message(_value)
-                        if _text:
-                            message_text = _text
-        if message_text:
-            message_body = _html.escape(message_text).replace("\n", "<br>")
-        else:
-            message_body = "연결된 RCS 문구가 없습니다." if send_type == "RCS" else "연결된 MMS 문구가 없습니다."
-        st.markdown(
-            '<div class="asset-card asset-message-card weekly-message-card" '
-            'style="min-height:390px; max-height:390px; overflow-y:auto;">'
-            f'{message_body}</div>',
-            unsafe_allow_html=True,
-        )
-
+    st.markdown("**상품 실적**")
+    table_col = st.container()
     with table_col:
         st.markdown("**상품 실적**")
         product_view = item["product_view"]
