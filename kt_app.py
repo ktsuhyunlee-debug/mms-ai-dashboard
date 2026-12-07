@@ -10958,6 +10958,45 @@ def render_weekly_send_carousel(
             )
 
 
+def _monthly_asset_slides(item: dict, send_type: str = "전체") -> list[tuple]:
+    """MMS/RCS/병행 회차에 존재하는 이미지와 1:1 대응 문구만 반환합니다.
+
+    - MMS: 기본 파일, MMS문구
+    - RCS: *_1, *_2, *_3 파일, RCS문구1~3
+    - 이미지가 존재하는 회차에서는 문구만 있고 이미지 없는 가짜 장을 추가하지 않습니다.
+    """
+    channels = ("MMS", "RCS") if send_type == "전체" else (send_type,)
+    images_by_type = item.get("channel_images", {})
+    messages_by_type = item.get("channel_messages", {})
+    all_images = any(images_by_type.get(c) for c in ("MMS", "RCS"))
+    slides = []
+
+    for channel in channels:
+        images = images_by_type.get(channel, [])
+        texts = messages_by_type.get(channel, {}).get("messages", [])
+        if channel == "MMS":
+            # 과거 MMS문구 보조값은 MMS 이미지가 있는 회차에서만 활용합니다.
+            message = (texts[0] if texts else "") or (
+                item.get("message_text", "") if images else ""
+            )
+            for image_path in images:
+                slides.append((image_path, message, "MMS"))
+            if not all_images and not images and message:
+                slides.append((None, message, "MMS"))
+        elif channel == "RCS":
+            indexed_images = {}
+            for image_idx, image_path in enumerate(images, 1):
+                found = re.search(r"_([123])$", image_path.stem)
+                slot = int(found.group(1)) if found else image_idx
+                indexed_images[slot] = image_path
+            for slot in range(1, 4):
+                image_path = indexed_images.get(slot)
+                message = texts[slot - 1] if len(texts) >= slot else ""
+                if image_path is not None or (not all_images and message):
+                    slides.append((image_path, message, "RCS"))
+    return slides
+
+
 @_weekly_fragment
 def render_monthly_send_carousel(
     pw: pd.DataFrame,
@@ -11000,31 +11039,10 @@ def render_monthly_send_carousel(
         unsafe_allow_html=True,
     )
 
-    # MMS/RCS 별도 칸을 만들지 않고 한 쌍의 이미지·문구 카드에서 넘깁니다.
-    # 전체 = MMS 1장 → RCS 1/2/3, 단독 = 선택 유형만 표시.
-    visible_channels = ["MMS", "RCS"] if send_type == "전체" else [send_type]
-    slides = []
-    for channel in visible_channels:
-        images = item.get("channel_images", {}).get(channel, [])
-        info = item.get("channel_messages", {}).get(channel, {})
-        texts = info.get("messages", [])
-        if channel == "MMS":
-            message = texts[0] if texts else item.get("message_text", "")
-            if images:
-                for path in images:
-                    slides.append((path, message, channel))
-            elif message:
-                slides.append((None, message, channel))
-        else:
-            indexed_images = {}
-            for idx, path in enumerate(images, 1):
-                match = re.search(r"_([123])$", path.stem)
-                indexed_images[int(match.group(1)) if match else idx] = path
-            for slot in range(1, 4):
-                path = indexed_images.get(slot)
-                message = texts[slot - 1] if len(texts) >= slot else ""
-                if path is not None or message:
-                    slides.append((path, message, channel))
+    # 실제 존재하는 이미지부터 슬라이드를 구성합니다.
+    # RCS 단독 발송에는 MMS 기본 이미지가 없으므로 빈 MMS 슬라이드를 만들지 않습니다.
+    # 문구만 존재하고 이미지가 전혀 없는 예외 회차에서는 문구 전용 슬라이드를 허용합니다.
+    slides = _monthly_asset_slides(item, send_type)
 
     if slides:
         slide_state_key = (
