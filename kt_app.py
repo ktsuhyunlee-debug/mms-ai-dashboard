@@ -1468,7 +1468,13 @@ def normalize_message(df: pd.DataFrame | None) -> pd.DataFrame:
     out["_msg_time"] = out["시간대"]
     has_message = out[["MMS문구", "RCS문구1", "RCS문구2", "RCS문구3"]].ne("").any(axis=1)
     out = out[out["_msg_date"].notna() & out["_msg_time"].ne("") & has_message]
-    return out.drop_duplicates(["_msg_date", "_msg_time", "_msg_material"], keep="last").reset_index(drop=True)
+    # 동일 회차에서 MMS/RCS 열이 여러 행에 나뉘어 들어와도 값을 보존합니다.
+    keys = ["_msg_date", "_msg_time", "_msg_material"]
+    def _last_filled(values):
+        valid = [v for v in values if isinstance(v, str) and v.strip()]
+        return valid[-1] if valid else ""
+    aggregations = {c: _last_filled for c in out.columns if c not in keys}
+    return out.groupby(keys, as_index=False, sort=False, dropna=False).agg(aggregations)
 
 
 def normalize_lowest(df: pd.DataFrame | None) -> pd.DataFrame:
@@ -9615,20 +9621,31 @@ def _asset_channel_messages(send_row: pd.Series, messages_df: pd.DataFrame | Non
             material_match = work[work["_msg_material"].fillna("").astype(str).str.strip().eq(material)]
             if not material_match.empty:
                 work = material_match
+            else:
+                # 시트의 소재 칸이 비어 있다면 같은 발송일·시간대 행을 사용합니다.
+                blank_material = work[work["_msg_material"].fillna("").astype(str).str.strip().eq("")]
+                if not blank_material.empty:
+                    work = blank_material
         if not work.empty:
-            row = work.iloc[-1]
+            def _latest_nonblank(col):
+                if col not in work.columns:
+                    return ""
+                for value in reversed(work[col].tolist()):
+                    value = clean_mms_message(value)
+                    if value:
+                        return value
+                return ""
             for channel in ["MMS", "RCS"]:
-                camp = clean_mms_message(row.get(f"{channel}캠페인명", ""))
-                if not camp:
-                    camp = clean_mms_message(row.get("캠페인명", ""))
-                result[channel]["campaign"] = camp
-            mms_text = clean_mms_message(row.get("MMS문구", ""))
+                result[channel]["campaign"] = (
+                    _latest_nonblank(f"{channel}캠페인명") or _latest_nonblank("캠페인명")
+                )
+            mms_text = _latest_nonblank("MMS문구")
             if mms_text:
                 result["MMS"]["messages"] = [mms_text]
+            # 빈 문구도 슬롯을 유지해야 이미지 _1/_2/_3과 정확히 1:1 대응합니다.
             result["RCS"]["messages"] = [
-                clean_mms_message(row.get(f"RCS문구{i}", "")) for i in range(1, 4)
+                _latest_nonblank(f"RCS문구{i}") for i in range(1, 4)
             ]
-            result["RCS"]["messages"] = [v for v in result["RCS"]["messages"] if v]
     return result
 
 
@@ -11039,7 +11056,16 @@ def render_monthly_send_carousel(
             if campaign:
                 message_parts.append(f"캠페인명  {campaign}")
             if channel == "RCS":
-                message_parts.extend(f"문구{i}  {value}" for i, value in enumerate(channel_texts, 1))
+                # RCS 이미지 _1 → 문구1, _2 → 문구2, _3 → 문구3.
+                # 이미지가 빠져도 파일명 끝 번호로 정확히 대응합니다.
+                slot_number = image_index + 1
+                if image_path is not None:
+                    suffix_match = re.search(r"_([123])$", image_path.stem)
+                    if suffix_match:
+                        slot_number = int(suffix_match.group(1))
+                selected_text = channel_texts[slot_number - 1] if len(channel_texts) >= slot_number else ""
+                if selected_text:
+                    message_parts.append(selected_text)
             else:
                 message_parts.extend(channel_texts)
             message_body = (
