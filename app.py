@@ -1634,37 +1634,55 @@ def normalize_send(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def normalize_message(df: pd.DataFrame | None) -> pd.DataFrame:
-    """문구 시트의 발송일·시간대를 실제 문구 연결키로 정규화합니다."""
+    """문구 시트의 MMS/RCS 문구를 발송일·시간·캠페인별로 정규화합니다.
+
+    신규 문구 시트: 발송일 / 시간대 / MMS캠페인명 / MMS문구 /
+    RCS캠페인명 / RCS문구1 / RCS문구2 / RCS문구3
+    기존 시트의 '캠페인명' 및 'MMS문구'도 계속 지원합니다.
+    """
+    columns = [
+        "캠페인명", "발송일", "시간대", "MMS캠페인명", "MMS문구",
+        "RCS캠페인명", "RCS문구1", "RCS문구2", "RCS문구3",
+        "_msg_date", "_msg_time", "_msg_material",
+    ]
     if df is None or df.empty:
-        return pd.DataFrame(columns=["캠페인명", "발송일", "시간대", "MMS문구", "_msg_date", "_msg_time", "_msg_material"])
+        return pd.DataFrame(columns=columns)
 
     d = df.copy()
-    campaign_col = first_col(d, ["캠페인명", "캠페인", "Campaign", "campaign"])
     date_col = first_col(d, ["발송일", "날짜", "일자"])
     time_col = first_col(d, ["시간대", "발송시간", "시간"])
-    material_col = first_col(d, ["소재", "소재명"])
-    message_col = first_col(d, ["MMS문구", "MMS 문구", "발송문구", "문구"])
+    if not date_col or not time_col:
+        return pd.DataFrame(columns=columns)
 
-    if date_col is None or time_col is None or message_col is None:
-        return pd.DataFrame(columns=["캠페인명", "발송일", "시간대", "MMS문구", "_msg_date", "_msg_time", "_msg_material"])
-
+    names = {
+        "MMS캠페인명": ["MMS캠페인명", "MMS 캠페인명", "캠페인명", "캠페인", "Campaign", "campaign"],
+        "MMS문구": ["MMS문구", "MMS 문구", "발송문구", "문구"],
+        "RCS캠페인명": ["RCS캠페인명", "RCS 캠페인명"],
+        "RCS문구1": ["RCS문구1", "RCS 문구1", "RCS문구 1", "RCS 문구 1"],
+        "RCS문구2": ["RCS문구2", "RCS 문구2", "RCS문구 2", "RCS 문구 2"],
+        "RCS문구3": ["RCS문구3", "RCS 문구3", "RCS문구 3", "RCS 문구 3"],
+    }
     out = pd.DataFrame(index=d.index)
-    out["캠페인명"] = d[campaign_col].fillna("").astype(str).str.strip() if campaign_col else ""
     out["발송일"] = d[date_col]
     out["시간대"] = d[time_col].map(_v4482_time_key)
-    out["MMS문구"] = d[message_col]
-    out["MMS문구"] = out["MMS문구"].apply(
-        clean_mms_message if "clean_mms_message" in globals() else lambda x: str(x)
-    )
+    for name, candidates in names.items():
+        col = first_col(d, candidates)
+        out[name] = d[col].map(clean_mms_message) if col else ""
+    out["캠페인명"] = out["MMS캠페인명"]  # 기존 주간 문구 연결 코드와 호환
     out["_msg_date"] = parse_yyyymmdd_date(out["발송일"]).dt.strftime("%Y-%m-%d")
     out["_msg_time"] = out["시간대"]
+    material_col = first_col(d, ["소재", "소재명"])
     out["_msg_material"] = (
         d[material_col].fillna("").astype(str).str.strip() if material_col else ""
     )
-    out = out[
-        out["_msg_date"].notna() & out["_msg_time"].ne("") & out["MMS문구"].ne("")
-    ].drop_duplicates(["_msg_date", "_msg_time", "_msg_material"], keep="last")
-    return out.reset_index(drop=True)
+    has_content = out[["MMS문구", "RCS문구1", "RCS문구2", "RCS문구3"]].ne("").any(axis=1)
+    out = out.loc[out["_msg_date"].notna() & out["_msg_time"].ne("") & has_content]
+    # 동일 시각의 MMS/RCS는 함께 보존하되, 완전히 동일한 중복 행만 제거합니다.
+    out = out.drop_duplicates(subset=[
+        "_msg_date", "_msg_time", "_msg_material", "MMS캠페인명",
+        "RCS캠페인명", "MMS문구", "RCS문구1", "RCS문구2", "RCS문구3",
+    ], keep="last")
+    return out[columns].reset_index(drop=True)
 
 def normalize_lowest(df: pd.DataFrame | None) -> pd.DataFrame:
     """선택적인 '최저가' 시트를 정규화합니다."""
@@ -2068,19 +2086,28 @@ def aggregate_send(
     click_col = first_col(d, ["클릭 수(uniq)", "클릭 수"])
     d["_send_run_key"] = _send_run_key_series(d)
 
-    # V1/V2처럼 같은 날짜·시간대에 나뉜 행은 하나의 발송 회차입니다.
-    # 성과 수치는 각 행을 합산하고, URL은 회차별 운영 방식에 맞춰 한 번만 반영합니다.
+    # 홈 URL: v1/v2 캠페인 URL을 더하되 동일 발송·동일 버전의 타겟 분할행은 중복 계산하지 않습니다.
+    # 상품수는 기존처럼 발송 회차당 최대값을 사용합니다.
     for metric in ["상품수", "URL"]:
         metric_values = d[metric] if metric in d.columns else pd.Series(0, index=d.index)
         d[metric] = pd.to_numeric(metric_values, errors="coerce").fillna(0)
-    d["_url_for_count"] = d["URL"]
-    send_types = _weekly_send_type_series(d)
-    # 일반 MMS는 문구 내 연결 URL이 최대 2개입니다. RCS는 캐러셀 특성상 V1/V2 중 큰 값을 사용합니다.
-    mms_mask = send_types.eq("MMS")
-    d.loc[mms_mask, "_url_for_count"] = d.loc[mms_mask, "_url_for_count"].clip(upper=2)
-    run_counts = (
+    campaign_names = d["캠페인명"] if "캠페인명" in d.columns else pd.Series("", index=d.index)
+    url_versions = campaign_names.fillna("").astype(str).map(_daily_campaign_variant).replace("", "기본")
+    url_channels = _weekly_kpi_channel_series(d).reindex(d.index).fillna("MMS")
+    d["_url_variant"] = url_channels.astype(str) + "|" + url_versions.astype(str)
+    # v1=1, v2=2면 회차 URL=3 (기존 MAX=2 오류 방지).
+    url_per_run = (
+        d.groupby(["_aggregate_key", "_send_run_key", "_url_variant"], as_index=False, dropna=False)
+        .agg(URL=("URL", "max"))
+        .groupby(["_aggregate_key", "_send_run_key"], as_index=False, dropna=False)
+        .agg(URL=("URL", "sum"))
+    )
+    product_per_run = (
         d.groupby(["_aggregate_key", "_send_run_key"], as_index=False, dropna=False)
-        .agg(상품수=("상품수", "max"), URL=("_url_for_count", "max"))
+        .agg(상품수=("상품수", "max"))
+    )
+    run_counts = (
+        product_per_run.merge(url_per_run, on=["_aggregate_key", "_send_run_key"], how="left")
         .groupby("_aggregate_key", as_index=False, dropna=False)
         .agg(상품수=("상품수", "sum"), URL=("URL", "sum"))
     )
@@ -10210,6 +10237,137 @@ def extract_mms_message(
 
     return ""
 
+def extract_daily_send_message_bundle(
+    messages_df: pd.DataFrame | None,
+    matched: pd.DataFrame,
+    send_rows_df: pd.DataFrame,
+    selected_date,
+    time_value: str,
+    material: str = "",
+) -> dict:
+    """일일실적 이미지 옆에 표시할 MMS / RCS 1~3 문구를 가져옵니다.
+
+    연결 우선순위: 발송일 + 시간대 → 일치하는 소재(있으면) → 캠페인명(있으면).
+    단독/병행 발송 모두 하나의 발송시각에 연결하며, RCS만 있는 행도 유지합니다.
+    """
+    result = {"MMS문구": "", "MMS캠페인명": "", "RCS캠페인명": "",
+              "RCS문구1": "", "RCS문구2": "", "RCS문구3": ""}
+    date_ts = pd.to_datetime(selected_date, errors="coerce")
+    date_key = date_ts.strftime("%Y-%m-%d") if pd.notna(date_ts) else ""
+    time_key = _v4482_time_key(time_value)
+    work = messages_df.copy() if isinstance(messages_df, pd.DataFrame) else pd.DataFrame()
+    if not work.empty and date_key and time_key:
+        if "_msg_date" not in work.columns or "_msg_time" not in work.columns:
+            work = normalize_message(work)
+        work = work.loc[
+            work["_msg_date"].astype(str).eq(date_key)
+            & work["_msg_time"].map(_v4482_time_key).eq(time_key)
+        ].copy()
+        # 메시지 시트에 소재가 있으면 우선 일치하는 소재를 사용합니다.
+        if material and "_msg_material" in work.columns:
+            match_material = work.loc[
+                work["_msg_material"].fillna("").astype(str).str.strip().eq(str(material).strip())
+            ]
+            if not match_material.empty:
+                work = match_material
+    else:
+        work = pd.DataFrame()
+
+    send_campaigns = set()
+    if isinstance(send_rows_df, pd.DataFrame) and not send_rows_df.empty:
+        campaign_col = first_col(send_rows_df, ["캠페인명", "캠페인"])
+        if campaign_col:
+            send_campaigns = {
+                str(value).strip().casefold()
+                for value in send_rows_df[campaign_col].dropna()
+                if str(value).strip()
+            }
+
+    def choose_row(content_cols: list[str], campaign_col: str):
+        if work.empty or not set(content_cols).issubset(work.columns):
+            return None
+        candidates = work.loc[work[content_cols].fillna("").astype(str).ne("").any(axis=1)].copy()
+        if candidates.empty:
+            return None
+        if send_campaigns and campaign_col in candidates.columns:
+            matching = candidates.loc[
+                candidates[campaign_col].fillna("").astype(str).str.strip().str.casefold().isin(send_campaigns)
+            ]
+            if not matching.empty:
+                candidates = matching
+            elif len(candidates) > 1:
+                # 다른 캠페인이 여러 개일 때 날짜·시간만으로 임의 연결하지 않습니다.
+                unnamed = candidates.loc[candidates[campaign_col].fillna("").astype(str).str.strip().eq("")]
+                if not unnamed.empty:
+                    candidates = unnamed
+                else:
+                    return None
+        return candidates.iloc[-1]
+
+    mms_row = choose_row(["MMS문구"], "MMS캠페인명")
+    if mms_row is not None:
+        result["MMS문구"] = clean_mms_message(mms_row.get("MMS문구"))
+        result["MMS캠페인명"] = clean_mms_message(mms_row.get("MMS캠페인명"))
+    rcs_row = choose_row(["RCS문구1", "RCS문구2", "RCS문구3"], "RCS캠페인명")
+    if rcs_row is not None:
+        for name in ["RCS문구1", "RCS문구2", "RCS문구3"]:
+            result[name] = clean_mms_message(rcs_row.get(name))
+        result["RCS캠페인명"] = clean_mms_message(rcs_row.get("RCS캠페인명"))
+
+    # 기존 MMS 문구 RAW의 직접 입력 방식도 계속 지원합니다.
+    if not result["MMS문구"] and isinstance(send_rows_df, pd.DataFrame) and not send_rows_df.empty:
+        explicit_channels = _weekly_kpi_channel_series(send_rows_df)
+        if explicit_channels.eq("MMS").any():
+            mms_row = send_rows_df.loc[explicit_channels.eq("MMS")].iloc[0]
+            result["MMS문구"] = extract_mms_message(matched, mms_row, None)
+    return result
+
+
+def render_daily_send_message_html(bundle: dict, image_index: int = 0, image_count: int = 0) -> str:
+    """기존 이미지는 그대로 두고 MMS/RCS 문구만 안전하게 렌더링합니다.
+
+    이미지 개수와 RCS 문구 개수가 일치할 때만 이미지 이동에 맞춰 문구를 변경합니다.
+    개수가 다르면 잘못 짝짓지 않고 RCS문구1~3을 모두 보여줍니다.
+    """
+    def escaped_text(value):
+        return _html.escape(str(value or "").lstrip()).replace("\n", "<br>")
+
+    sections = []
+    mms = str(bundle.get("MMS문구", "") or "")
+    if mms:
+        sections.append(
+            '<div style="font-size:13px;font-weight:800;color:#2859bb;margin-bottom:8px">MMS 문구</div>'
+            f'<div style="white-space:normal;line-height:1.65">{escaped_text(mms)}</div>'
+        )
+
+    rcs = [
+        (idx, str(bundle.get(f"RCS문구{idx}", "") or ""))
+        for idx in range(1, 4) if str(bundle.get(f"RCS문구{idx}", "") or "").strip()
+    ]
+    if rcs:
+        # 3장짜리 RCS 캐러셀 이미지라면 이전/다음 버튼을 누를 때 문구도 1→2→3으로 이동.
+        slide_sync = image_count > 1 and image_count == len(rcs)
+        shown = [rcs[min(max(int(image_index), 0), len(rcs)-1)]] if slide_sync else rcs
+        cards = []
+        for i, msg in shown:
+            cards.append(
+                f'<div style="font-size:12px;font-weight:750;color:#334155;margin-bottom:5px">RCS 문구{i}</div>'
+                f'<div style="white-space:normal;line-height:1.65">{escaped_text(msg)}</div>'
+            )
+        rcs_body = '<div style="margin-top:12px;padding-top:12px;border-top:1px solid #e4e8ef">' if mms else '<div>'
+        sections.append(
+            rcs_body
+            + '<div style="font-size:13px;font-weight:800;color:#2859bb;margin-bottom:8px">RCS 문구</div>'
+            + '<div style="display:grid;gap:12px">' + ''.join(f'<div>{item}</div>' for item in cards) + '</div>'
+            + (f'<div style="color:#6b7280;font-size:11px;margin-top:9px">이미지 {int(image_index)+1} / {image_count} · 문구 연동</div>' if slide_sync else '')
+            + '</div>'
+        )
+
+    if not sections:
+        return '<div style="color:#6b7280">선택한 발송일·시간대에 등록된 MMS/RCS 문구가 없습니다.</div>'
+    return ''.join(sections)
+
+
 def format_discount_percent(x):
     if pd.isna(x) or str(x).strip() in ["", "nan", "None"]:
         return ""
@@ -18019,7 +18177,9 @@ elif menu == "일일실적":
         st.markdown(f'<div class="daily-campaign-kpi-grid">{campaign_cards_html}</div>', unsafe_allow_html=True)
 
         image_paths = find_daily_images(asset_key)
-        message_text = extract_mms_message(matched, send_row, messages)
+        daily_messages = extract_daily_send_message_bundle(
+            messages, matched, send_rows_df, selected_date, time_value, material,
+        )
 
         st.markdown('<div class="subsection-title">발송 소재</div>', unsafe_allow_html=True)
 
@@ -18080,14 +18240,10 @@ elif menu == "일일실적":
                 + '</div>'
             )
 
-        if message_text:
-            clean_message_text = str(message_text).lstrip()
-            message_body = html.escape(clean_message_text).replace("\n", "<br>")
-        else:
-            message_body = (
-                "로우데이터의 MMS문구 컬럼에 문구를 입력하면 "
-                "이곳에 자동으로 표시됩니다."
-            )
+        # MMS 단독 / RCS 단독 / 병행 발송을 모두 지원하며 이미지 순서는 변경하지 않습니다.
+        message_body = render_daily_send_message_html(
+            daily_messages, current_image_index, image_count,
+        )
 
         # 같은 HTML Grid 안에서 렌더링해 좌우 카드가 항상 동일한 세로 높이를 사용합니다.
         # 이미지는 object-fit: contain으로 원본 비율/내용을 변경하지 않습니다.
