@@ -1323,6 +1323,29 @@ hr {
     }
 }
 
+
+/* 일일실적 발송소재: MMS/RCS 카드 전환 시 좌우 박스 높이 동일 유지 */
+.daily-asset-pair {
+    --daily-asset-fixed-height: 430px;
+    grid-auto-rows: var(--daily-asset-fixed-height);
+    align-items: stretch;
+}
+.daily-asset-pair > .asset-card {
+    box-sizing: border-box !important;
+    height: var(--daily-asset-fixed-height) !important;
+    min-height: var(--daily-asset-fixed-height) !important;
+    max-height: var(--daily-asset-fixed-height) !important;
+}
+.daily-asset-pair > .asset-image-card {
+    position: relative !important;
+    overflow: hidden !important;
+}
+.daily-asset-pair > .asset-message-card {
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    overflow-wrap: anywhere;
+}
+
 </style>
     """,
     unsafe_allow_html=True,
