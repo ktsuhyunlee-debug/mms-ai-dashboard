@@ -17516,37 +17516,83 @@ _COUPON_ORDER_REVENUE_COLUMNS = [
 
 
 def _coupon_dashboard_prepare(product_rows: pd.DataFrame) -> tuple[pd.DataFrame, list[str], str | None]:
-    """Keep missing revenue as missing; never impute it from discount/usage counts."""
+    """쿠폰 주문금액을 실측 컬럼 우선, 없으면 상품별 가격·쿠폰 건수로 추정합니다.
+
+    상품 RAW의 쿠폰 컬럼 3개는 건수입니다. 실결제 주문금액을 알 수 없을 때
+    상품별 멤버십혜택가를 주문 1건 가격으로 가정하여 계산합니다.
+      5천원 쿠폰: (혜택가 - 5,000) * 해당 쿠폰 적용건수
+      3천원 쿠폰: (혜택가 - 3,000) * 해당 쿠폰 적용건수
+      기타 쿠폰:   혜택가 * 기타 쿠폰 적용건수 (할인액 미확인, 추정)
+    따라서 원본 주문금액과 실제 쿠폰 주문금액이 항상 일치하는 것은 아닙니다.
+    """
     work, missing = _prepare_coupon_rows(product_rows)
     if work.empty:
         return work, missing, None
 
-    # A coupon-use count can be interpreted as orders only if the three categories
-    # are mutually exclusive. Flag impossible records; explain the assumption in UI.
     used = work["쿠폰 적용 합계"].astype(float)
     orders = work["주문건수"].astype(float)
     count_valid = (orders >= 0) & (used >= 0) & (used <= orders + 1e-8)
     work["_coupon_order_count_valid"] = count_valid
-    work["쿠폰 사용 주문건수"] = used.where(count_valid, float('nan'))
-    work["쿠폰 미사용 주문건수"] = (orders - used).where(count_valid, float('nan'))
+    work["쿠폰 사용 주문건수"] = used.where(count_valid, float("nan"))
+    work["쿠폰 미사용 주문건수"] = (orders - used).where(count_valid, float("nan"))
 
     revenue_col = _coupon_find_column(work, _COUPON_ORDER_REVENUE_COLUMNS)
-    if revenue_col is None:
-        work["_coupon_revenue_valid"] = False
-        work["쿠폰 사용 주문금액"] = float('nan')
-        work["쿠폰 미사용 주문금액"] = float('nan')
-    else:
+    all_revenue = work["주문금액"].astype(float)
+    # 출처와 관계없이 할인액 자체는 5천/3천 쿠폰에 대해 정확히 계산할 수 있습니다.
+    work["5천·3천 쿠폰 할인액"] = (
+        work["5천원 적용"].astype(float) * 5000
+        + work["3천원 적용"].astype(float) * 3000
+    )
+
+    if revenue_col is not None:
+        # 정확한 주문금액 컬럼이 추가되면 추정치보다 원본 실측값을 우선합니다.
         original_revenue = (
-            work[revenue_col].astype(str).str.replace(',', '', regex=False)
-            .str.replace('원', '', regex=False).str.strip()
-            .replace({'': None, '-': None, 'nan': None, 'None': None, '<NA>': None})
+            work[revenue_col].astype(str).str.replace(",", "", regex=False)
+            .str.replace("원", "", regex=False).str.strip()
+            .replace({"": None, "-": None, "nan": None, "None": None, "<NA>": None})
         )
-        revenue = pd.to_numeric(original_revenue, errors='coerce')
-        all_revenue = work["주문금액"].astype(float)
-        valid = revenue.notna() & (revenue >= 0) & (all_revenue >= 0) & (revenue <= all_revenue + 1e-8)
-        work["_coupon_revenue_valid"] = valid
-        work["쿠폰 사용 주문금액"] = revenue.where(valid, float('nan'))
-        work["쿠폰 미사용 주문금액"] = (all_revenue - revenue).where(valid, float('nan'))
+        revenue = pd.to_numeric(original_revenue, errors="coerce")
+        valid = (
+            revenue.notna() & count_valid & (revenue >= 0)
+            & (all_revenue >= 0) & (revenue <= all_revenue + 1e-8)
+        )
+        work["_coupon_revenue_estimated"] = False
+    else:
+        # '나머지' 쿠폰의 금액은 알 수 없어 혜택가를 그대로 사용합니다.
+        # 이 경우를 포함한 모든 금액은 실제 쿠폰 사용 주문금액이 아닌 추정값입니다.
+        price_col = _coupon_find_column(work, [
+            "멤버십혜택가", "멤버십 혜택가", "혜택가", "행사가", "판매가",
+        ])
+        if price_col is not None:
+            price_text = (
+                work[price_col].astype(str).str.replace(",", "", regex=False)
+                .str.replace("원", "", regex=False).str.strip()
+                .replace({"": None, "-": None, "nan": None, "None": None, "<NA>": None})
+            )
+            price = pd.to_numeric(price_text, errors="coerce")
+        else:
+            price = pd.Series(float("nan"), index=work.index)
+        # 쿠폰이 없는 행은 혜택가 없이도 사용금액 0원으로 확정할 수 있습니다.
+        revenue = (
+            (price - 5000).clip(lower=0) * work["5천원 적용"].astype(float)
+            + (price - 3000).clip(lower=0) * work["3천원 적용"].astype(float)
+            + price * work["그 외 적용"].astype(float)
+        ).where(used.gt(0), 0.0)
+        # 정가보다 할인액이 큰 비정상 가격 및 합산금액 초과 행은 숨깁니다.
+        known_price_ok = (
+            (work["5천원 적용"].eq(0) | price.ge(5000))
+            & (work["3천원 적용"].eq(0) | price.ge(3000))
+        )
+        valid = (
+            count_valid & (all_revenue >= 0) & known_price_ok
+            & (used.eq(0) | price.gt(0))
+            & revenue.notna() & (revenue >= 0) & (revenue <= all_revenue + 1e-8)
+        )
+        work["_coupon_revenue_estimated"] = True
+
+    work["_coupon_revenue_valid"] = valid
+    work["쿠폰 사용 주문금액"] = revenue.where(valid, float("nan"))
+    work["쿠폰 미사용 주문금액"] = (all_revenue - revenue).where(valid, float("nan"))
     return work, missing, revenue_col
 
 
@@ -17562,6 +17608,7 @@ def _coupon_dashboard_aggregate(work: pd.DataFrame, dimensions: list[str]) -> pd
         삼천원적용=("3천원 적용", "sum"),
         기타적용=("그 외 적용", "sum"),
         쿠폰적용건수=("쿠폰 적용 합계", "sum"),
+        쿠폰할인액=("5천·3천 쿠폰 할인액", "sum"),
         쿠폰사용금액=("쿠폰 사용 주문금액", "sum"),
         쿠폰미사용금액=("쿠폰 미사용 주문금액", "sum"),
         금액유효행수=("_coupon_revenue_valid", "sum"),
@@ -17598,18 +17645,19 @@ def _coupon_dashboard_display(summary: pd.DataFrame, first: list[str], *, produc
     out = summary.rename(columns={
         "오천원적용": "5천원 적용", "삼천원적용": "3천원 적용", "기타적용": "그 외 적용",
         "쿠폰적용건수": "쿠폰 적용건수",
+        "쿠폰할인액": "5천·3천 쿠폰 할인액",
     }).copy()
     if products:
         order = first + [
             "주문건수", "쿠폰 사용 주문건수", "쿠폰 사용률", "주문금액",
             "쿠폰 사용 주문금액", "쿠폰 미사용 주문금액", "쿠폰 매출 비중",
-            "5천원 적용", "3천원 적용", "그 외 적용", "쿠폰 적용건수",
+            "5천원 적용", "3천원 적용", "그 외 적용", "쿠폰 적용건수", "5천·3천 쿠폰 할인액",
         ]
     else:
         order = first + [
             "주문건수", "쿠폰 사용 주문건수", "쿠폰 미사용 주문건수", "쿠폰 사용률",
             "주문금액", "쿠폰 사용 주문금액", "쿠폰 미사용 주문금액", "쿠폰 매출 비중",
-            "5천원 적용", "3천원 적용", "그 외 적용", "쿠폰 적용건수",
+            "5천원 적용", "3천원 적용", "그 외 적용", "쿠폰 적용건수", "5천·3천 쿠폰 할인액",
             "5천원 비중", "3천원 비중", "그 외 비중",
         ]
     return clean_identifier_columns(out[[c for c in order if c in out.columns]])
@@ -17622,15 +17670,15 @@ def _coupon_dashboard_style(view: pd.DataFrame):
     columns = [
         "주문건수", "쿠폰 사용 주문건수", "쿠폰 미사용 주문건수",
         "주문금액", "쿠폰 사용 주문금액", "쿠폰 미사용 주문금액",
-        "5천원 적용", "3천원 적용", "그 외 적용", "쿠폰 적용건수",
+        "5천원 적용", "3천원 적용", "그 외 적용", "쿠폰 적용건수", "5천·3천 쿠폰 할인액",
     ]
     fmt = {k: "{:,.0f}" for k in columns if k in view.columns}
     fmt.update({k: "{:.1f}%" for k in pct if k in view.columns})
     return view.style.format(fmt, na_rep="—")
 
 
-def _coupon_dashboard_chart(summary: pd.DataFrame, labels: list[str]):
-    """Prefer actual revenue split; fall back to coupon-count mix if unavailable."""
+def _coupon_dashboard_chart(summary: pd.DataFrame, labels: list[str], *, estimated: bool = False):
+    """사용금액이 있으면 매출 분할, 없으면 쿠폰 건수 그래프를 표시합니다."""
     fig = go.Figure()
     have_revenue = summary["쿠폰 사용 주문금액"].notna().any()
     if have_revenue:
@@ -17643,7 +17691,7 @@ def _coupon_dashboard_chart(summary: pd.DataFrame, labels: list[str]):
                 hovertemplate="%{x}<br>" + name + ": %{y:,.0f}원<extra></extra>",
             ))
         y_title = "주문금액 (원)"
-        title = "쿠폰 사용·미사용 주문금액"
+        title = "쿠폰 사용·미사용 주문금액" + (" (추정)" if estimated else "")
     else:
         for column, name, color in [
             ("오천원적용", "5천원 쿠폰", "#2F6FEC"),
@@ -20382,7 +20430,7 @@ elif menu == "쿠폰사용현황":
     st.markdown('<div class="section-title">🎟️ 쿠폰 사용 현황</div>', unsafe_allow_html=True)
     st.caption(
         "상품 시트의 상품쿠폰적용(5000)·상품쿠폰적용(3000)·상품쿠폰적용(나머지)로 "
-        "쿠폰 건수와 유형별 비중을 집계합니다. 금액 분리는 '쿠폰적용 주문금액'이 있을 때만 표시합니다."
+        "쿠폰 건수·유형별 비중을 집계하며, 금액 컬럼이 없으면 상품별 혜택가와 쿠폰 건수로 주문금액을 추정합니다."
     )
 
     coupon_rows, coupon_missing_columns, coupon_revenue_column = _coupon_dashboard_prepare(products)
@@ -20474,6 +20522,8 @@ elif menu == "쿠폰사용현황":
     use_orders_valid = pd.notna(coupon_totals["쿠폰 사용 주문건수"])
     use_amount_valid = pd.notna(coupon_totals["쿠폰 사용 주문금액"])
     st.markdown('<div class="subsection-title">핵심 지표</div>', unsafe_allow_html=True)
+    if coupon_revenue_column is None:
+        st.caption("※ 쿠폰 사용·미사용 주문금액 및 쿠폰 매출 비중은 상품별 혜택가 기준 추정치입니다.")
     def _coupon_kpi_int(value, unit="건"):
         return f"{float(value):,.0f}{unit}" if pd.notna(value) else "—"
     def _coupon_kpi_pct(value):
@@ -20510,18 +20560,29 @@ elif menu == "쿠폰사용현황":
         )
     if coupon_revenue_column is None:
         st.info(
-            "상품 RAW에 '쿠폰적용 주문금액' 컬럼이 없어 사용·미사용 주문금액은 '—'로 표시합니다. "
-            "쿠폰 할인액이 아닌, 쿠폰을 사용한 주문의 실제 주문금액 합계를 추가해 주세요. "
-            "미사용 주문금액은 전체 주문금액에서 자동으로 차감합니다."
+            "**쿠폰 사용·미사용 주문금액은 추정치입니다.** "
+            "상품별 (멤버십혜택가−5,000원)×5천원 쿠폰 건수 + "
+            "(멤버십혜택가−3,000원)×3천원 쿠폰 건수 + "
+            "멤버십혜택가×기타 쿠폰 건수로 계산했습니다. "
+            "기타 쿠폰의 실제 할인액·주문별 수량은 확인할 수 없어 정확한 실결제 매출과 다를 수 있습니다. "
+            "또한 원본 주문금액이 이미 쿠폰 차감 후 금액이라면 할인액을 중복 차감할 수 있습니다."
         )
+        if not use_amount_valid:
+            st.warning(
+                "일부 상품은 혜택가가 없거나 추정 쿠폰 사용 주문금액이 원본 주문금액보다 커서 "
+                "해당 기간의 쿠폰 사용·미사용 주문금액을 계산하지 않았습니다."
+            )
     elif not use_amount_valid:
         st.warning(
-            f"'{coupon_revenue_column}' 컬럼은 있지만 일부 행의 값이 비어 있거나 "
-            "주문금액보다 커서 선택 기간의 쿠폰 매출 구분을 계산할 수 없습니다. "
-            "값을 확인하면 자동 반영됩니다."
+            f"'{coupon_revenue_column}' 컬럼에 비어 있거나 주문금액보다 큰 값이 있어 "
+            "선택 기간의 쿠폰 매출 구분을 계산할 수 없습니다."
         )
     else:
-        st.caption("쿠폰 매출 비중 = 쿠폰 사용 주문금액 ÷ 전체 주문금액 · 쿠폰 미사용 주문금액 = 전체 주문금액 − 쿠폰 사용 주문금액")
+        st.caption("원본 쿠폰 적용 주문금액을 사용합니다.")
+    st.caption(
+        "쿠폰 미사용 주문금액 = 전체 주문금액 − 쿠폰 사용 주문금액 · "
+        "쿠폰 매출 비중 = 쿠폰 사용 주문금액 ÷ 전체 주문금액"
+    )
 
     st.markdown('<div class="subsection-title">월별 · 주차별 · 일별 현황</div>', unsafe_allow_html=True)
     coupon_period = st.radio(
@@ -20551,12 +20612,13 @@ elif menu == "쿠폰사용현황":
     coupon_chart_data = coupon_period_data.tail(45) if coupon_period == "일별" else coupon_period_data
     coupon_chart, coupon_has_revenue = _coupon_dashboard_chart(
         coupon_chart_data, coupon_chart_data["기간"].tolist(),
+        estimated=coupon_revenue_column is None,
     )
     st.plotly_chart(coupon_chart, use_container_width=True, config={"displayModeBar": False})
     if coupon_period == "일별" and len(coupon_period_data) > 45:
         st.caption("일별 그래프는 가독성을 위해 최근 45일만 표시하며, 아래 표에는 선택 기간의 전체 일자를 표시합니다.")
-    if coupon_revenue_column is not None and not coupon_has_revenue:
-        st.caption("쿠폰 사용 주문금액 값이 없어 유형별 쿠폰 적용건수 그래프로 대체했습니다.")
+    if not coupon_has_revenue:
+        st.caption("계산 가능한 쿠폰 사용 주문금액이 없어 유형별 쿠폰 적용건수 그래프로 대체했습니다.")
 
     coupon_period_display = _coupon_dashboard_display(coupon_period_data, ["기간"])
     st.dataframe(
