@@ -4256,6 +4256,54 @@ def _weekly_send_chart_labels(df: pd.DataFrame) -> list[str]:
     return labels
 
 
+# 주간실적 「실적 추이 · 발송 현황」 막대의 발송 유형별 색상.
+# 병행 발송은 같은 발송일·시간대에 MMS와 RCS가 모두 있는 경우로 판별합니다.
+_WEEKLY_SEND_MODE_COLORS = {
+    "MMS 단독": "#2f6fec",
+    "RCS 단독": "#8b5cf6",
+    "MMS+RCS 병행": "#0d9488",
+}
+
+
+def _weekly_graph_send_modes(grouped: pd.DataFrame) -> pd.Series:
+    """주간 차트의 발송별 유형(단독/병행)을 결정하며 기존 집계값은 변경하지 않습니다."""
+    if grouped is None or grouped.empty:
+        return pd.Series(dtype="object")
+
+    channels = grouped["_graph_channel"].fillna("").astype(str).str.upper().str.strip()
+    modes = pd.Series("MMS 단독", index=grouped.index, dtype="object")
+    modes.loc[channels.eq("RCS")] = "RCS 단독"
+    modes.loc[channels.eq("MMS+RCS")] = "MMS+RCS 병행"
+
+    dates = pd.to_datetime(grouped["_graph_date"], errors="coerce")
+    times = grouped["_graph_time"].fillna("").astype(str).str.strip()
+    # 날짜/시간이 없는 행끼리 우연히 묶여 병행으로 표시되지 않도록 제외합니다.
+    valid = dates.notna() & times.ne("") & channels.isin(["MMS", "RCS"])
+    if valid.any():
+        matched = grouped.loc[valid, ["_graph_date", "_graph_time"]].copy()
+        matched["_channel"] = channels.loc[valid]
+        simultaneous = matched.groupby(
+            ["_graph_date", "_graph_time"], dropna=False
+        )["_channel"].transform(
+            lambda ch: ch.eq("MMS").any() and ch.eq("RCS").any()
+        )
+        modes.loc[simultaneous.index[simultaneous]] = "MMS+RCS 병행"
+    return modes
+
+
+def _weekly_add_send_mode_legend(fig: go.Figure) -> None:
+    """기존 데이터 시리즈는 유지하고 유형별 색상 범례만 추가합니다."""
+    for mode, color in _WEEKLY_SEND_MODE_COLORS.items():
+        fig.add_trace(
+            go.Scatter(
+                x=[None], y=[None], mode="markers",
+                marker=dict(color=color, symbol="square", size=10),
+                name=mode, showlegend=True, hoverinfo="skip",
+            ),
+            secondary_y=False,
+        )
+
+
 def _weekly_product_hover_for_send(send_row: pd.Series, pw: pd.DataFrame) -> str:
     """주간 MMS 상품실적 막대 hover에 해당 발송의 상품별 실적을 나열합니다."""
     if pw is None or pw.empty:
@@ -4333,13 +4381,13 @@ def weekly_product_chart(sw: pd.DataFrame, pw: pd.DataFrame | None = None) -> go
         for _, row in f.iterrows()
     ]
     fig = make_subplots(specs=[[{"secondary_y": True}]])
-    channel_colors = {"MMS": "#70ad47", "RCS": "#8b5cf6"}
+    send_modes = _weekly_graph_send_modes(f)
     fig.add_trace(
         go.Bar(
             x=labels,
             y=f["주문금액"],
             name="주문금액",
-            marker_color=[channel_colors.get(value, "#70ad47") for value in f["_graph_channel"]],
+            marker_color=[_WEEKLY_SEND_MODE_COLORS[mode] for mode in send_modes],
             text=[fmt_num(v) for v in f["주문금액"]],
             textposition="inside",
             customdata=hover_details,
@@ -4367,6 +4415,7 @@ def weekly_product_chart(sw: pd.DataFrame, pw: pd.DataFrame | None = None) -> go
         ),
         secondary_y=True,
     )
+    _weekly_add_send_mode_legend(fig)
     fig.update_yaxes(tickformat=",", gridcolor="#ddd", secondary_y=False)
     fig.update_yaxes(
         tickmode="linear",
@@ -4430,14 +4479,11 @@ def weekly_send_chart(sw: pd.DataFrame) -> go.Figure:
         )
 
     fig = make_subplots(specs=[[{"secondary_y": True}]])
-    click_colors = {"MMS": "#a5a5a5", "RCS": "#c4b5fd"}
+    send_modes = _weekly_graph_send_modes(f)
     fig.add_trace(
         go.Bar(
             x=labels, y=f[click_uniq], name="클릭 수(uniq)",
-            marker_color=[
-                click_colors.get(value, click_colors["MMS"])
-                for value in f["_graph_channel"]
-            ],
+            marker_color=[_WEEKLY_SEND_MODE_COLORS[mode] for mode in send_modes],
             text=[fmt_num(v) for v in f[click_uniq]],
             textposition="inside",
             customdata=hover_details,
@@ -4457,6 +4503,7 @@ def weekly_send_chart(sw: pd.DataFrame) -> go.Figure:
         ),
         secondary_y=True,
     )
+    _weekly_add_send_mode_legend(fig)
     fig.update_yaxes(tickformat=",", gridcolor="#ddd", secondary_y=False)
     fig.update_yaxes(
         tickmode="linear",
