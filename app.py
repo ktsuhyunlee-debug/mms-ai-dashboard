@@ -4256,12 +4256,13 @@ def _weekly_send_chart_labels(df: pd.DataFrame) -> list[str]:
     return labels
 
 
-# 주간실적 「실적 추이 · 발송 현황」 막대의 발송 유형별 색상.
-# 병행 발송은 같은 발송일·시간대에 MMS와 RCS가 모두 있는 경우로 판별합니다.
+# 주간실적 「실적 추이 · 발송 현황」 발송 유형별 색상.
+# 다른 대시보드 차트에 사용 중인 기본 블루·핑크에 맞춰 선명도를 통일하고,
+# 병행 발송은 블루와 핑크가 섞인 보라 계열로 표시합니다.
 _WEEKLY_SEND_MODE_COLORS = {
-    "MMS 단독": "#5B8DB8",     # 차트 기본 블루
-    "RCS 단독": "#D78492",     # 차트 기본 코랄
-    "MMS+RCS 병행": "#9B7FB5",  # 블루·코랄 블렌딩 라벤더에서 채도만 소폭 높인 색상
+    "MMS 단독": "#2F6FEC",     # 대시보드 기본 블루
+    "RCS 단독": "#EF4770",     # 기존 차트의 핑크
+    "MMS+RCS 병행": "#9340D1",  # 블루 + 핑크 중간 계열 (퍼플)
 }
 
 
@@ -19181,7 +19182,7 @@ elif menu == "주간실적":
         unsafe_allow_html=True,
     )
     weekly_core = _menu_cache_get(
-        "weekly_core_bundle_v11_blended_colors",
+        "weekly_core_bundle_v12_dashboard_colors",
         (int(selected_year), str(week), _weekly_period_token),
         lambda: _build_weekly_core_bundle(
             int(selected_year), str(week), pw, sw
