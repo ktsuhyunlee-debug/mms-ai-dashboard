@@ -4259,9 +4259,9 @@ def _weekly_send_chart_labels(df: pd.DataFrame) -> list[str]:
 # 주간실적 「실적 추이 · 발송 현황」 막대의 발송 유형별 색상.
 # 병행 발송은 같은 발송일·시간대에 MMS와 RCS가 모두 있는 경우로 판별합니다.
 _WEEKLY_SEND_MODE_COLORS = {
-    "MMS 단독": "#2f6fec",
-    "RCS 단독": "#8b5cf6",
-    "MMS+RCS 병행": "#0d9488",
+    "MMS 단독": "#98BBDD",     # 부드러운 파스텔 블루
+    "RCS 단독": "#C2B1DB",     # 부드러운 파스텔 라벤더
+    "MMS+RCS 병행": "#94C8BF",  # 부드러운 파스텔 민트
 }
 
 
