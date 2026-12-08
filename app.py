@@ -17507,6 +17507,167 @@ def _coupon_table_style(view: pd.DataFrame):
 
 
 
+# Coupon dashboard (order-count / revenue split)
+# The three source coupon columns are usage counts, not discount amounts or revenue.
+_COUPON_ORDER_REVENUE_COLUMNS = [
+    "쿠폰적용 주문금액", "쿠폰 적용 주문금액", "쿠폰사용 주문금액",
+    "쿠폰 사용 주문금액", "상품쿠폰적용 주문금액", "상품쿠폰 사용 주문금액",
+]
+
+
+def _coupon_dashboard_prepare(product_rows: pd.DataFrame) -> tuple[pd.DataFrame, list[str], str | None]:
+    """Keep missing revenue as missing; never impute it from discount/usage counts."""
+    work, missing = _prepare_coupon_rows(product_rows)
+    if work.empty:
+        return work, missing, None
+
+    # A coupon-use count can be interpreted as orders only if the three categories
+    # are mutually exclusive. Flag impossible records; explain the assumption in UI.
+    used = work["쿠폰 적용 합계"].astype(float)
+    orders = work["주문건수"].astype(float)
+    count_valid = (orders >= 0) & (used >= 0) & (used <= orders + 1e-8)
+    work["_coupon_order_count_valid"] = count_valid
+    work["쿠폰 사용 주문건수"] = used.where(count_valid, float('nan'))
+    work["쿠폰 미사용 주문건수"] = (orders - used).where(count_valid, float('nan'))
+
+    revenue_col = _coupon_find_column(work, _COUPON_ORDER_REVENUE_COLUMNS)
+    if revenue_col is None:
+        work["_coupon_revenue_valid"] = False
+        work["쿠폰 사용 주문금액"] = float('nan')
+        work["쿠폰 미사용 주문금액"] = float('nan')
+    else:
+        original_revenue = (
+            work[revenue_col].astype(str).str.replace(',', '', regex=False)
+            .str.replace('원', '', regex=False).str.strip()
+            .replace({'': None, '-': None, 'nan': None, 'None': None, '<NA>': None})
+        )
+        revenue = pd.to_numeric(original_revenue, errors='coerce')
+        all_revenue = work["주문금액"].astype(float)
+        valid = revenue.notna() & (revenue >= 0) & (all_revenue >= 0) & (revenue <= all_revenue + 1e-8)
+        work["_coupon_revenue_valid"] = valid
+        work["쿠폰 사용 주문금액"] = revenue.where(valid, float('nan'))
+        work["쿠폰 미사용 주문금액"] = (all_revenue - revenue).where(valid, float('nan'))
+    return work, missing, revenue_col
+
+
+def _coupon_dashboard_aggregate(work: pd.DataFrame, dimensions: list[str]) -> pd.DataFrame:
+    """Weighted ratios from additive numerators/denominators, with full-data checks."""
+    if work is None or work.empty:
+        return pd.DataFrame()
+    summary = work.groupby(dimensions, dropna=False, as_index=False).agg(
+        상품수=("_coupon_product_key", "nunique"),
+        주문건수=("주문건수", "sum"),
+        주문금액=("주문금액", "sum"),
+        오천원적용=("5천원 적용", "sum"),
+        삼천원적용=("3천원 적용", "sum"),
+        기타적용=("그 외 적용", "sum"),
+        쿠폰적용건수=("쿠폰 적용 합계", "sum"),
+        쿠폰사용금액=("쿠폰 사용 주문금액", "sum"),
+        쿠폰미사용금액=("쿠폰 미사용 주문금액", "sum"),
+        금액유효행수=("_coupon_revenue_valid", "sum"),
+        건수유효행수=("_coupon_order_count_valid", "sum"),
+        행수=("_coupon_product_key", "size"),
+    )
+    # Pandas sum() otherwise treats all-NaN revenue as zero, which is misleading.
+    revenue_ok = summary["금액유효행수"] == summary["행수"]
+    count_ok = summary["건수유효행수"] == summary["행수"]
+    summary["쿠폰 사용 주문금액"] = summary["쿠폰사용금액"].where(revenue_ok, float('nan'))
+    summary["쿠폰 미사용 주문금액"] = summary["쿠폰미사용금액"].where(revenue_ok, float('nan'))
+    summary["쿠폰 사용 주문건수"] = summary["쿠폰적용건수"].where(count_ok, float('nan'))
+    summary["쿠폰 미사용 주문건수"] = (summary["주문건수"] - summary["쿠폰적용건수"]).where(count_ok, float('nan'))
+    summary["쿠폰 사용률"] = (
+        summary["쿠폰 사용 주문건수"] / summary["주문건수"].replace(0, float('nan')) * 100
+    )
+    summary["쿠폰 매출 비중"] = (
+        summary["쿠폰 사용 주문금액"] / summary["주문금액"].replace(0, float('nan')) * 100
+    )
+    for count_col, share_col in [
+        ("오천원적용", "5천원 비중"),
+        ("삼천원적용", "3천원 비중"),
+        ("기타적용", "그 외 비중"),
+    ]:
+        summary[share_col] = (
+            summary[count_col] / summary["쿠폰적용건수"].replace(0, float('nan')) * 100
+        )
+    return summary
+
+
+def _coupon_dashboard_display(summary: pd.DataFrame, first: list[str], *, products: bool = False) -> pd.DataFrame:
+    if summary is None or summary.empty:
+        return pd.DataFrame()
+    out = summary.rename(columns={
+        "오천원적용": "5천원 적용", "삼천원적용": "3천원 적용", "기타적용": "그 외 적용",
+        "쿠폰적용건수": "쿠폰 적용건수",
+    }).copy()
+    if products:
+        order = first + [
+            "주문건수", "쿠폰 사용 주문건수", "쿠폰 사용률", "주문금액",
+            "쿠폰 사용 주문금액", "쿠폰 미사용 주문금액", "쿠폰 매출 비중",
+            "5천원 적용", "3천원 적용", "그 외 적용", "쿠폰 적용건수",
+        ]
+    else:
+        order = first + [
+            "주문건수", "쿠폰 사용 주문건수", "쿠폰 미사용 주문건수", "쿠폰 사용률",
+            "주문금액", "쿠폰 사용 주문금액", "쿠폰 미사용 주문금액", "쿠폰 매출 비중",
+            "5천원 적용", "3천원 적용", "그 외 적용", "쿠폰 적용건수",
+            "5천원 비중", "3천원 비중", "그 외 비중",
+        ]
+    return clean_identifier_columns(out[[c for c in order if c in out.columns]])
+
+
+def _coupon_dashboard_style(view: pd.DataFrame):
+    if view is None or view.empty:
+        return view
+    pct = ["쿠폰 사용률", "쿠폰 매출 비중", "5천원 비중", "3천원 비중", "그 외 비중"]
+    columns = [
+        "주문건수", "쿠폰 사용 주문건수", "쿠폰 미사용 주문건수",
+        "주문금액", "쿠폰 사용 주문금액", "쿠폰 미사용 주문금액",
+        "5천원 적용", "3천원 적용", "그 외 적용", "쿠폰 적용건수",
+    ]
+    fmt = {k: "{:,.0f}" for k in columns if k in view.columns}
+    fmt.update({k: "{:.1f}%" for k in pct if k in view.columns})
+    return view.style.format(fmt, na_rep="—")
+
+
+def _coupon_dashboard_chart(summary: pd.DataFrame, labels: list[str]):
+    """Prefer actual revenue split; fall back to coupon-count mix if unavailable."""
+    fig = go.Figure()
+    have_revenue = summary["쿠폰 사용 주문금액"].notna().any()
+    if have_revenue:
+        for column, name, color in [
+            ("쿠폰 사용 주문금액", "쿠폰 사용 주문금액", "#2F6FEC"),
+            ("쿠폰 미사용 주문금액", "쿠폰 미사용 주문금액", "#94A3B8"),
+        ]:
+            fig.add_trace(go.Bar(
+                name=name, x=labels, y=summary[column], marker_color=color,
+                hovertemplate="%{x}<br>" + name + ": %{y:,.0f}원<extra></extra>",
+            ))
+        y_title = "주문금액 (원)"
+        title = "쿠폰 사용·미사용 주문금액"
+    else:
+        for column, name, color in [
+            ("오천원적용", "5천원 쿠폰", "#2F6FEC"),
+            ("삼천원적용", "3천원 쿠폰", "#EF4770"),
+            ("기타적용", "기타 쿠폰", "#9340D1"),
+        ]:
+            fig.add_trace(go.Bar(
+                name=name, x=labels, y=summary[column], marker_color=color,
+                hovertemplate="%{x}<br>" + name + ": %{y:,.0f}건<extra></extra>",
+            ))
+        y_title = "쿠폰 적용건수 (건)"
+        title = "쿠폰 유형별 사용 현황 · 매출 분리 데이터 미제공"
+    fig.update_layout(
+        title=dict(text=title, x=0.5, font=dict(size=15)),
+        barmode="stack", height=330, margin=dict(l=12, r=12, t=55, b=26),
+        plot_bgcolor="#ffffff", paper_bgcolor="#ffffff",
+        yaxis=dict(title=y_title, gridcolor="#EEF1F6", tickformat=","),
+        xaxis=dict(title=None, type="category"),
+        legend=dict(orientation="h", yanchor="bottom", y=1.04, xanchor="right", x=1),
+        hovermode="x unified",
+    )
+    return fig, have_revenue
+
+
 _menu_options = [
     "홈", "일일실적", "주간실적", "월간실적", "쿠폰사용현황", "실적요인분석",
     "상품구성비교", "상품구분", "타겟별베스트상품",
@@ -20220,17 +20381,13 @@ elif menu == "월간실적":
 elif menu == "쿠폰사용현황":
     st.markdown('<div class="section-title">🎟️ 쿠폰 사용 현황</div>', unsafe_allow_html=True)
     st.caption(
-        "상품 시트의 상품쿠폰적용(5000)·상품쿠폰적용(3000)·상품쿠폰적용(나머지) "
-        "3개 원본 컬럼을 집계합니다. 월 → 주차 → 일자 → 상품 순서로 확인할 수 있습니다. "
-        "미적용 건수는 원본에 없어 집계하지 않습니다."
+        "상품 시트의 상품쿠폰적용(5000)·상품쿠폰적용(3000)·상품쿠폰적용(나머지)로 "
+        "쿠폰 건수와 유형별 비중을 집계합니다. 금액 분리는 '쿠폰적용 주문금액'이 있을 때만 표시합니다."
     )
 
-    coupon_rows, coupon_missing_columns = _prepare_coupon_rows(products)
+    coupon_rows, coupon_missing_columns, coupon_revenue_column = _coupon_dashboard_prepare(products)
     if coupon_missing_columns:
-        st.warning(
-            "상품 시트에서 쿠폰 현황 컬럼을 찾을 수 없습니다: "
-            + ", ".join(coupon_missing_columns)
-        )
+        st.warning("상품 시트에서 쿠폰 현황 컬럼을 찾을 수 없습니다: " + ", ".join(coupon_missing_columns))
         st.stop()
     if coupon_rows.empty:
         st.info("쿠폰 사용 현황을 표시할 상품 데이터가 없습니다.")
@@ -20240,60 +20397,50 @@ elif menu == "쿠폰사용현황":
     if coupon_dates.empty:
         st.info("쿠폰 현황을 집계할 발송일 데이터가 없습니다.")
         st.stop()
+    coupon_min_date, coupon_max_date = coupon_dates.min().date(), coupon_dates.max().date()
 
-    coupon_min_date = coupon_dates.min().date()
-    coupon_max_date = coupon_dates.max().date()
     coupon_filter_cols = st.columns([2.1, 1, 1, 1, 1, 1.6])
     with coupon_filter_cols[0]:
         coupon_date_range = st.date_input(
-            "조회기간",
-            value=(coupon_min_date, coupon_max_date),
-            min_value=coupon_min_date,
-            max_value=coupon_max_date,
-            format="YYYY-MM-DD",
-            key="coupon_date_range",
+            "조회기간", value=(coupon_min_date, coupon_max_date),
+            min_value=coupon_min_date, max_value=coupon_max_date,
+            format="YYYY-MM-DD", key="coupon_date_range",
         )
 
     def _coupon_filter_options(column: str) -> list[str]:
         if column not in coupon_rows.columns:
             return []
-        values = [
-            clean_identifier_value(value)
-            for value in coupon_rows[column].dropna().tolist()
-        ]
+        values = [clean_identifier_value(value) for value in coupon_rows[column].dropna().tolist()]
         return sorted({value for value in values if value})
 
     with coupon_filter_cols[1]:
         coupon_channels = st.multiselect(
-            "발송 유형", ["MMS", "RCS"],
-            placeholder="전체", key="coupon_channel_filter"
+            "발송 유형", ["MMS", "RCS"], placeholder="전체", key="coupon_channel_filter",
         )
     with coupon_filter_cols[2]:
         coupon_genders = st.multiselect(
-            "성별", _coupon_filter_options("성별"),
-            placeholder="전체", key="coupon_gender_filter"
+            "성별", _coupon_filter_options("성별"), placeholder="전체", key="coupon_gender_filter",
         )
     with coupon_filter_cols[3]:
         coupon_ages = st.multiselect(
-            "연령", _coupon_filter_options("연령"),
-            placeholder="전체", key="coupon_age_filter"
+            "연령", _coupon_filter_options("연령"), placeholder="전체", key="coupon_age_filter",
         )
     with coupon_filter_cols[4]:
         coupon_segs = st.multiselect(
-            "SEG", _coupon_filter_options("SEG"),
-            placeholder="전체", key="coupon_seg_filter"
+            "SEG", _coupon_filter_options("SEG"), placeholder="전체", key="coupon_seg_filter",
         )
     with coupon_filter_cols[5]:
         coupon_product_search = st.text_input(
-            "상품명 검색", placeholder="상품명 입력", key="coupon_product_search"
+            "상품명 검색", placeholder="상품명 입력", key="coupon_product_search",
         ).strip()
 
-    if isinstance(coupon_date_range, (tuple, list)) and len(coupon_date_range) == 2:
-        coupon_start_date, coupon_end_date = coupon_date_range
-    else:
-        coupon_start_date = coupon_end_date = coupon_date_range
-    coupon_start_ts = pd.Timestamp(coupon_start_date).normalize()
-    coupon_end_ts = pd.Timestamp(coupon_end_date).normalize()
+    if not isinstance(coupon_date_range, (tuple, list)) or len(coupon_date_range) != 2:
+        st.info("조회 시작일과 종료일을 모두 선택해 주세요.")
+        st.stop()
+    coupon_start_ts, coupon_end_ts = (
+        pd.Timestamp(coupon_date_range[0]).normalize(),
+        pd.Timestamp(coupon_date_range[1]).normalize(),
+    )
     if coupon_start_ts > coupon_end_ts:
         st.warning("조회기간의 시작일이 종료일보다 늦습니다.")
         st.stop()
@@ -20303,9 +20450,7 @@ elif menu == "쿠폰사용현황":
         .between(coupon_start_ts, coupon_end_ts)
     ].copy()
     if coupon_channels:
-        coupon_work = coupon_work[
-            coupon_work["발송 유형"].isin(coupon_channels)
-        ].copy()
+        coupon_work = coupon_work[coupon_work["발송 유형"].isin(coupon_channels)].copy()
     for column, selected_values in [
         ("성별", coupon_genders), ("연령", coupon_ages), ("SEG", coupon_segs),
     ]:
@@ -20316,261 +20461,181 @@ elif menu == "쿠폰사용현황":
     if coupon_product_search and "상품명" in coupon_work.columns:
         coupon_work = coupon_work[
             coupon_work["상품명"].fillna("").astype(str).str.contains(
-                coupon_product_search, case=False, regex=False
+                coupon_product_search, case=False, regex=False,
             )
         ].copy()
-
     if coupon_work.empty:
         st.info("선택한 조건에 해당하는 쿠폰 데이터가 없습니다.")
         st.stop()
 
-    coupon_product_count = int(coupon_work["_coupon_product_key"].nunique())
-    coupon_order_count = float(coupon_work["주문건수"].sum())
-    coupon_5000 = float(coupon_work["5천원 적용"].sum())
-    coupon_3000 = float(coupon_work["3천원 적용"].sum())
-    coupon_other = float(coupon_work["그 외 적용"].sum())
-    coupon_applied = coupon_5000 + coupon_3000 + coupon_other
+    # All metrics are computed from the currently filtered product rows.
+    coupon_work["_coupon_all"] = "전체"
+    coupon_totals = _coupon_dashboard_aggregate(coupon_work, ["_coupon_all"]).iloc[0]
+    use_orders_valid = pd.notna(coupon_totals["쿠폰 사용 주문건수"])
+    use_amount_valid = pd.notna(coupon_totals["쿠폰 사용 주문금액"])
+    st.markdown('<div class="subsection-title">핵심 지표</div>', unsafe_allow_html=True)
+    def _coupon_kpi_int(value, unit="건"):
+        return f"{float(value):,.0f}{unit}" if pd.notna(value) else "—"
+    def _coupon_kpi_pct(value):
+        return f"{float(value):.1f}%" if pd.notna(value) else "—"
 
-    st.markdown('<div class="subsection-title">핵심 현황</div>', unsafe_allow_html=True)
     coupon_cards = [
-        ("상품수", f"{coupon_product_count:,}개"),
-        ("주문건수", f"{int(round(coupon_order_count)):,}건"),
-        ("쿠폰 적용 합계", f"{int(round(coupon_applied)):,}건"),
-        ("5천원 적용", f"{int(round(coupon_5000)):,}건"),
-        ("3천원 적용", f"{int(round(coupon_3000)):,}건"),
-        ("그 외 적용", f"{int(round(coupon_other)):,}건"),
+        ("전체 주문건수", _coupon_kpi_int(coupon_totals["주문건수"])),
+        ("쿠폰 사용 주문건수", _coupon_kpi_int(coupon_totals["쿠폰 사용 주문건수"])),
+        ("쿠폰 사용률", _coupon_kpi_pct(coupon_totals["쿠폰 사용률"])),
+        ("전체 주문금액", _coupon_kpi_int(coupon_totals["주문금액"], "원")),
+        ("쿠폰 사용 주문금액", _coupon_kpi_int(coupon_totals["쿠폰 사용 주문금액"], "원")),
+        ("쿠폰 미사용 주문금액", _coupon_kpi_int(coupon_totals["쿠폰 미사용 주문금액"], "원")),
     ]
-    coupon_card_cols = st.columns(6)
-    for coupon_card_col, (label, value) in zip(coupon_card_cols, coupon_cards):
-        with coupon_card_col:
+    coupon_card_cols = st.columns(3)
+    for index, (label, value) in enumerate(coupon_cards):
+        with coupon_card_cols[index % 3]:
             st.markdown(
-                f'<div class="metric-card weekly-kpi-card">'
+                f'<div class="metric-card weekly-kpi-card" style="margin-bottom:10px">'
                 f'<div class="metric-label">{label}</div>'
                 f'<div class="metric-value">{value}</div></div>',
                 unsafe_allow_html=True,
             )
-    st.caption(
-        "비중은 세 쿠폰 유형의 적용 합계 내 구성비입니다. "
-        "전체 주문 대비 쿠폰 사용률은 미적용 데이터가 없어 표시하지 않습니다."
-    )
 
-    coupon_work["_coupon_month"] = pd.to_datetime(
-        coupon_work["_date"], errors="coerce"
-    ).dt.to_period("M").astype(str)
-    monthly_coupon = _coupon_group_summary(coupon_work, ["_coupon_month"])
-    monthly_coupon = monthly_coupon.sort_values("_coupon_month", kind="stable").reset_index(drop=True)
-    monthly_coupon["월"] = monthly_coupon["_coupon_month"].map(
-        lambda value: pd.Period(value, freq="M").strftime("%Y년 %m월")
-    )
-    monthly_coupon_display = _coupon_format_summary(monthly_coupon, ["월"])
-
-    st.markdown('<div class="subsection-title">월별 현황</div>', unsafe_allow_html=True)
-    st.caption("월을 여러 개 체크할 수 있습니다. 선택한 월을 합쳐 아래 주차별 현황에 표시하며, 미선택 시 가장 최근 월을 표시합니다.")
-    coupon_signature = "|".join([
-        str(coupon_start_ts.date()), str(coupon_end_ts.date()),
-        ",".join(coupon_channels), ",".join(coupon_genders),
-        ",".join(coupon_ages), ",".join(coupon_segs),
-        coupon_product_search, str(len(coupon_work)),
-    ])
-    coupon_signature_value = sum(
-        (index + 1) * ord(character)
-        for index, character in enumerate(coupon_signature)
-    ) % 10_000_000_000
-    monthly_coupon_event = selectable_dataframe(
-        _coupon_table_style(monthly_coupon_display),
-        summary_df=monthly_coupon_display,
-        key=f"coupon_monthly_{coupon_signature_value}",
-        allow_row_selection=True,
-        row_selection_mode="multi-row",
-        use_container_width=True,
-        hide_index=True,
-        height=min(360, 42 + len(monthly_coupon_display) * 35),
-    )
-    selected_month_positions = _coupon_selected_rows(monthly_coupon_event, len(monthly_coupon))
-    if not selected_month_positions:
-        selected_month_positions = [len(monthly_coupon) - 1]
-    selected_month_keys = monthly_coupon.iloc[selected_month_positions]["_coupon_month"].astype(str).tolist()
-    selected_month_labels = monthly_coupon.iloc[selected_month_positions]["월"].astype(str).tolist()
-    selected_month_label = " · ".join(selected_month_labels)
-    coupon_week_rows = coupon_work.copy()
-    if "주차" not in coupon_week_rows.columns:
-        coupon_week_rows["주차"] = (
-            coupon_week_rows["_date"].dt.strftime("%m월 ")
-            + coupon_week_rows["_date"].dt.strftime("%U").astype(int).astype(str)
-            + "주차"
-        )
-    coupon_week_rows["주차"] = coupon_week_rows["주차"].fillna("미분류").astype(str)
-    # 월 경계에 걸친 같은 주차(예: 8월·9월의 0831주차)는 한 행으로 합칩니다.
-    coupon_week_rows["_coupon_week_key"] = (
-        pd.to_datetime(coupon_week_rows["_date"], errors="coerce").dt.year.astype("Int64").astype(str)
-        + "|" + coupon_week_rows["주차"]
-    )
-    selected_month_week_keys = coupon_week_rows.loc[
-        coupon_week_rows["_coupon_month"].isin(selected_month_keys), "_coupon_week_key"
-    ].dropna().unique().tolist()
-    month_coupon_rows = coupon_week_rows[
-        coupon_week_rows["_coupon_week_key"].isin(selected_month_week_keys)
-    ].copy()
-    weekly_coupon = _coupon_group_summary(month_coupon_rows, ["_coupon_week_key"])
-    weekly_period = month_coupon_rows.groupby("_coupon_week_key", dropna=False).agg(
-        주차=("주차", "first"),
-        min=("_date", "min"),
-        max=("_date", "max"),
-    ).reset_index()
-    weekly_period["기간"] = weekly_period.apply(
-        lambda row: f'{pd.Timestamp(row["min"]).strftime("%m.%d")}~{pd.Timestamp(row["max"]).strftime("%m.%d")}',
-        axis=1,
-    )
-    weekly_coupon = weekly_coupon.merge(
-        weekly_period[["_coupon_week_key", "주차", "기간", "min"]],
-        on="_coupon_week_key", how="left",
-    )
-    weekly_coupon = weekly_coupon.sort_values("min", kind="stable").reset_index(drop=True)
-    weekly_coupon_display = _coupon_format_summary(weekly_coupon, ["주차", "기간"])
-
-    st.markdown(
-        f'<div class="subsection-title">주차별 현황 · {selected_month_label}</div>',
-        unsafe_allow_html=True,
-    )
-    st.caption("주차를 여러 개 체크할 수 있습니다. 선택한 주차를 합쳐 아래 일자별 현황에 표시하며, 미선택 시 가장 최근 주차를 표시합니다.")
-    weekly_coupon_event = selectable_dataframe(
-        _coupon_table_style(weekly_coupon_display),
-        summary_df=weekly_coupon_display,
-        key=f"coupon_weekly_{coupon_signature_value}_{'-'.join(selected_month_keys)}",
-        allow_row_selection=True,
-        row_selection_mode="multi-row",
-        use_container_width=True,
-        hide_index=True,
-        height=min(390, 42 + len(weekly_coupon_display) * 35),
-    )
-    selected_week_positions = _coupon_selected_rows(weekly_coupon_event, len(weekly_coupon))
-    if not selected_week_positions:
-        selected_week_positions = [len(weekly_coupon) - 1]
-    selected_week_keys = weekly_coupon.iloc[selected_week_positions]["_coupon_week_key"].astype(str).tolist()
-    selected_week_labels = weekly_coupon.iloc[selected_week_positions]["주차"].astype(str).tolist()
-    selected_week_label = " · ".join(selected_week_labels)
-    week_coupon_rows = month_coupon_rows[
-        month_coupon_rows["_coupon_week_key"].isin(selected_week_keys)
-    ].copy()
-
-    week_coupon_rows["_coupon_date"] = pd.to_datetime(
-        week_coupon_rows["_date"], errors="coerce"
-    ).dt.normalize()
-    daily_coupon = _coupon_group_summary(week_coupon_rows, ["_coupon_date"])
-    daily_coupon = daily_coupon.sort_values("_coupon_date", kind="stable").reset_index(drop=True)
-    weekday_map = {0: "월", 1: "화", 2: "수", 3: "목", 4: "금", 5: "토", 6: "일"}
-    daily_coupon["일자"] = daily_coupon["_coupon_date"].dt.strftime("%Y-%m-%d")
-    daily_coupon["요일"] = daily_coupon["_coupon_date"].dt.dayofweek.map(weekday_map)
-    daily_coupon_display = _coupon_format_summary(daily_coupon, ["일자", "요일"])
-
-    st.markdown(
-        f'<div class="subsection-title">일자별 현황 · {selected_week_label}</div>',
-        unsafe_allow_html=True,
-    )
-    st.caption("일자를 여러 개 체크할 수 있습니다. 선택한 일자의 상품을 합쳐 표시하며, 미선택 시 가장 최근 일자를 표시합니다.")
-    daily_coupon_event = selectable_dataframe(
-        _coupon_table_style(daily_coupon_display),
-        summary_df=daily_coupon_display,
-        key=f"coupon_daily_{coupon_signature_value}_{'-'.join(selected_week_keys)}",
-        allow_row_selection=True,
-        row_selection_mode="multi-row",
-        use_container_width=True,
-        hide_index=True,
-        height=min(430, 42 + len(daily_coupon_display) * 35),
-    )
-    selected_day_positions = _coupon_selected_rows(daily_coupon_event, len(daily_coupon))
-    if not selected_day_positions:
-        selected_day_positions = [len(daily_coupon) - 1]
-    selected_coupon_dates = [
-        pd.Timestamp(value).normalize()
-        for value in daily_coupon.iloc[selected_day_positions]["_coupon_date"].tolist()
-    ]
-    selected_coupon_date_labels = [value.strftime("%Y-%m-%d") for value in selected_coupon_dates]
-    selected_coupon_date_label = " · ".join(selected_coupon_date_labels)
-    product_coupon_rows = week_coupon_rows[
-        pd.to_datetime(week_coupon_rows["_date"], errors="coerce").dt.normalize().isin(selected_coupon_dates)
-    ].copy()
-
-    target_parts = []
-    for _, row in product_coupon_rows.iterrows():
-        values = [
-            clean_identifier_value(row.get(column, ""))
-            for column in ["성별", "연령", "SEG"]
-        ]
-        target_parts.append(" ".join(value for value in values if value))
-    product_coupon_rows["타겟"] = target_parts
-    # 쿠폰 유형별 실적과 구성비는 _prepare_coupon_rows에서 이미 계산되었습니다.
-    product_coupon_rows["적용 합계"] = product_coupon_rows["쿠폰 적용 합계"]
-    for source, label in [
-        ("5천원 적용", "5천원 비중"),
-        ("3천원 적용", "3천원 비중"),
-        ("그 외 적용", "그 외 비중"),
-    ]:
-        product_coupon_rows[label] = safe_div(
-            product_coupon_rows[source], product_coupon_rows["적용 합계"]
-        ).fillna(0)
-    product_coupon_rows["일자"] = pd.to_datetime(
-        product_coupon_rows["_date"], errors="coerce"
-    ).dt.strftime("%Y-%m-%d")
-
-    if "전시순서" in product_coupon_rows.columns:
-        product_coupon_rows["_coupon_display_order"] = pd.to_numeric(
-            product_coupon_rows["전시순서"], errors="coerce"
+    if not use_orders_valid:
+        st.warning(
+            "일부 상품에서 쿠폰 적용건수 합계가 주문건수를 초과합니다. "
+            "쿠폰 적용건수는 표시하지만 주문 단위 사용률·미사용 주문건수는 계산하지 않습니다."
         )
     else:
-        product_coupon_rows["_coupon_display_order"] = 999999
-    product_coupon_rows["_coupon_time_sort"] = product_coupon_rows.get(
-        "시간대", pd.Series("", index=product_coupon_rows.index)
-    ).map(_v4482_time_key)
-    product_coupon_rows = product_coupon_rows.sort_values(
-        ["_coupon_time_sort", "_coupon_display_order", "주문금액"],
-        ascending=[True, True, False], kind="stable", na_position="last",
-    )
+        st.caption(
+            "쿠폰 사용 주문건수·사용률은 5천원/3천원/기타 쿠폰 적용건수가 "
+            "서로 중복되지 않는 주문 단위 건수라는 전제로 계산됩니다. "
+            "쿠폰 적용건수 합계가 주문건수를 초과하는 행은 집계에서 자동 차단합니다."
+        )
+    if coupon_revenue_column is None:
+        st.info(
+            "상품 RAW에 '쿠폰적용 주문금액' 컬럼이 없어 사용·미사용 주문금액은 '—'로 표시합니다. "
+            "쿠폰 할인액이 아닌, 쿠폰을 사용한 주문의 실제 주문금액 합계를 추가해 주세요. "
+            "미사용 주문금액은 전체 주문금액에서 자동으로 차감합니다."
+        )
+    elif not use_amount_valid:
+        st.warning(
+            f"'{coupon_revenue_column}' 컬럼은 있지만 일부 행의 값이 비어 있거나 "
+            "주문금액보다 커서 선택 기간의 쿠폰 매출 구분을 계산할 수 없습니다. "
+            "값을 확인하면 자동 반영됩니다."
+        )
+    else:
+        st.caption("쿠폰 매출 비중 = 쿠폰 사용 주문금액 ÷ 전체 주문금액 · 쿠폰 미사용 주문금액 = 전체 주문금액 − 쿠폰 사용 주문금액")
 
-    product_coupon_columns = [
-        "일자", "시간대", "발송 유형", "소재", "타겟", "전시순서", "알파코드", "쇼라코드", "상품명",
-        "재편성", "주문건수", "주문수량", "주문금액", "5천원 적용", "3천원 적용", "그 외 적용",
-        "적용 합계", "5천원 비중", "3천원 비중", "그 외 비중",
+    st.markdown('<div class="subsection-title">월별 · 주차별 · 일별 현황</div>', unsafe_allow_html=True)
+    coupon_period = st.radio(
+        "조회 단위", ["월별", "주차별", "일별"], horizontal=True,
+        key="coupon_dashboard_period", label_visibility="collapsed",
+    )
+    coupon_work["_coupon_month_key"] = coupon_work["_date"].dt.strftime("%Y-%m")
+    # Calendar week starts on Monday and ends on Sunday, even across months.
+    coupon_work["_coupon_week_key"] = coupon_work["_date"].dt.to_period("W-SUN").dt.start_time
+    coupon_work["_coupon_day_key"] = coupon_work["_date"].dt.normalize()
+    coupon_period_key = {
+        "월별": "_coupon_month_key", "주차별": "_coupon_week_key", "일별": "_coupon_day_key",
+    }[coupon_period]
+    coupon_period_data = _coupon_dashboard_aggregate(coupon_work, [coupon_period_key]).sort_values(
+        coupon_period_key, kind="stable",
+    ).reset_index(drop=True)
+    if coupon_period == "월별":
+        coupon_period_data["기간"] = coupon_period_data[coupon_period_key].astype(str).str.replace("-", "년 ", n=1) + "월"
+    elif coupon_period == "주차별":
+        coupon_period_data["기간"] = coupon_period_data[coupon_period_key].map(
+            lambda date: f'{pd.Timestamp(date):%Y.%m.%d}~{pd.Timestamp(date)+pd.Timedelta(days=6):%m.%d}'
+        )
+    else:
+        coupon_period_data["기간"] = coupon_period_data[coupon_period_key].dt.strftime("%Y-%m-%d")
+
+    # On long daily ranges, keep the table complete but only show recent chart labels.
+    coupon_chart_data = coupon_period_data.tail(45) if coupon_period == "일별" else coupon_period_data
+    coupon_chart, coupon_has_revenue = _coupon_dashboard_chart(
+        coupon_chart_data, coupon_chart_data["기간"].tolist(),
+    )
+    st.plotly_chart(coupon_chart, use_container_width=True, config={"displayModeBar": False})
+    if coupon_period == "일별" and len(coupon_period_data) > 45:
+        st.caption("일별 그래프는 가독성을 위해 최근 45일만 표시하며, 아래 표에는 선택 기간의 전체 일자를 표시합니다.")
+    if coupon_revenue_column is not None and not coupon_has_revenue:
+        st.caption("쿠폰 사용 주문금액 값이 없어 유형별 쿠폰 적용건수 그래프로 대체했습니다.")
+
+    coupon_period_display = _coupon_dashboard_display(coupon_period_data, ["기간"])
+    st.dataframe(
+        _coupon_dashboard_style(coupon_period_display),
+        use_container_width=True, hide_index=True,
+        height=min(520, 45 + len(coupon_period_display) * 35),
+    )
+    st.caption("주차는 월요일~일요일 기준이며, 선택한 날짜 범위 안에 포함된 실적만 집계합니다. 비율은 각 기간의 합계값을 기준으로 재계산합니다.")
+
+    st.markdown('<div class="subsection-title">쿠폰 유형별 사용 현황</div>', unsafe_allow_html=True)
+    coupon_type_rows = [
+        {"쿠폰 유형": name, "적용건수": coupon_totals[amount_col], "적용 비중": coupon_totals[share_col]}
+        for name, amount_col, share_col in [
+            ("5천원 쿠폰", "오천원적용", "5천원 비중"),
+            ("3천원 쿠폰", "삼천원적용", "3천원 비중"),
+            ("기타 쿠폰", "기타적용", "그 외 비중"),
+        ]
     ]
-    product_coupon_view = product_coupon_rows[
-        [column for column in product_coupon_columns if column in product_coupon_rows.columns]
-    ].copy()
-    for column in [
-        "전시순서", "주문건수", "주문수량", "주문금액",
-        "5천원 적용", "3천원 적용", "그 외 적용", "적용 합계",
-    ]:
-        if column in product_coupon_view.columns:
-            product_coupon_view[column] = pd.to_numeric(
-                product_coupon_view[column], errors="coerce"
-            ).fillna(0).round().astype(int)
-    for column in ["5천원 비중", "3천원 비중", "그 외 비중"]:
-        if column in product_coupon_view.columns:
-            product_coupon_view[column] = pd.to_numeric(
-                product_coupon_view[column], errors="coerce"
-            ).fillna(0) * 100
-    product_coupon_view = clean_identifier_columns(product_coupon_view)
+    coupon_type_df = pd.DataFrame(coupon_type_rows)
+    coupon_type_df["적용 비중"] = coupon_type_df["적용 비중"].fillna(0)
+    type_col1, type_col2 = st.columns([1.2, 1])
+    with type_col1:
+        st.dataframe(
+            coupon_type_df.style.format({"적용건수": "{:,.0f}", "적용 비중": "{:.1f}%"}),
+            use_container_width=True, hide_index=True, height=160,
+        )
+    with type_col2:
+        fig_coupon_mix = go.Figure(go.Bar(
+            x=coupon_type_df["쿠폰 유형"], y=coupon_type_df["적용건수"],
+            marker_color=["#2F6FEC", "#EF4770", "#9340D1"],
+            text=coupon_type_df["적용건수"].map(lambda count: f"{count:,.0f}"),
+            textposition="outside",
+            hovertemplate="%{x}: %{y:,.0f}건<extra></extra>",
+        ))
+        fig_coupon_mix.update_layout(
+            height=195, margin=dict(l=4, r=4, t=18, b=15),
+            showlegend=False, plot_bgcolor="white", paper_bgcolor="white",
+            xaxis=dict(title=None), yaxis=dict(title=None, visible=False),
+        )
+        st.plotly_chart(fig_coupon_mix, use_container_width=True, config={"displayModeBar": False})
+    st.caption("쿠폰 유형별 비중은 전체 쿠폰 적용건수(세 유형 합계) 대비 비중입니다.")
 
-    st.markdown(
-        f'<div class="subsection-title">상품별 현황 · {selected_coupon_date_label}</div>',
-        unsafe_allow_html=True,
+    st.markdown('<div class="subsection-title">상품별 상세</div>', unsafe_allow_html=True)
+    period_options = ["선택 기간 전체"] + coupon_period_data["기간"].tolist()
+    coupon_detail_period = st.selectbox(
+        "상품 상세 기간", period_options, index=0, key=f"coupon_product_period_{coupon_period}",
     )
-    selected_day_product_count = int(product_coupon_rows["_coupon_product_key"].nunique())
-    st.caption(
-        f"선택 일자 상품수 {selected_day_product_count:,}개 · "
-        f"운영 상품 행 {len(product_coupon_view):,}건"
-    )
-    selectable_dataframe(
-        _coupon_table_style(product_coupon_view),
-        summary_df=product_coupon_view,
-        key=(
-            f"coupon_products_{coupon_signature_value}_{'-'.join(selected_month_keys)}_"
-            f"{'-'.join(selected_week_keys)}_{'-'.join(selected_coupon_date_labels)}"
-        ),
-        use_container_width=True,
-        hide_index=True,
-        height=min(680, 42 + len(product_coupon_view) * 35),
-    )
+    if coupon_detail_period == "선택 기간 전체":
+        coupon_detail_work = coupon_work.copy()
+    else:
+        selected_key = coupon_period_data.loc[
+            coupon_period_data["기간"] == coupon_detail_period, coupon_period_key,
+        ].iloc[0]
+        coupon_detail_work = coupon_work[
+            coupon_work[coupon_period_key] == selected_key
+        ].copy()
 
+    product_coupon = _coupon_dashboard_aggregate(coupon_detail_work, ["_coupon_product_key"])
+    latest_product_rows = (
+        coupon_detail_work.sort_values("_date", kind="stable")
+        .drop_duplicates("_coupon_product_key", keep="last")
+    )
+    product_info_columns = [
+        column for column in ["_coupon_product_key", "알파코드", "쇼라코드", "상품명"]
+        if column in latest_product_rows.columns
+    ]
+    product_coupon = product_coupon.merge(
+        latest_product_rows[product_info_columns], on="_coupon_product_key", how="left",
+    )
+    product_coupon = product_coupon.sort_values("주문금액", ascending=False, kind="stable").reset_index(drop=True)
+    coupon_product_view = _coupon_dashboard_display(
+        product_coupon, ["알파코드", "쇼라코드", "상품명"], products=True,
+    )
+    st.caption(f"상품 {len(coupon_product_view):,}개 · 동일 알파코드/쇼라코드의 선택 기간 실적 합산 · 주문금액 높은 순")
+    st.dataframe(
+        _coupon_dashboard_style(coupon_product_view),
+        use_container_width=True, hide_index=True,
+        height=min(650, 45 + len(coupon_product_view) * 35),
+    )
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 실적 요인 분석
