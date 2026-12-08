@@ -11710,12 +11710,31 @@ def render_weekly_send_carousel(
         )
 
     with message_col:
-        st.markdown("**MMS 문구**")
-        message_text = str(item["message_text"] or "").lstrip()
+        # 왼쪽 이미지 화살표의 현재 카드에 맞는 문구 하나만 표시합니다.
+        # MMS 단독 / RCS 단독 / MMS+RCS 병행 발송 모두 동일하게 처리합니다.
+        message_bundle = extract_daily_send_message_bundle(
+            messages_df, pd.DataFrame(), pd.DataFrame(item["send_rows"]),
+            item["date"], item["time"], item["material"],
+        )
+        message_pages = daily_send_message_pages(message_bundle)
+        message_title = "MMS 문구"
+        if message_pages:
+            message_index = daily_message_index_for_image(
+                message_bundle, image_index, len(image_paths),
+            )
+            message_title, message_text = message_pages[message_index]
+        else:
+            # 원본 문구 시트가 없는 과거 발송분은 기존 MMS 문구 연결을 유지합니다.
+            message_text = str(item["message_text"] or "").lstrip()
+        st.markdown(f"**{message_title}**")
         if message_text:
             message_body = _html.escape(message_text).replace("\n", "<br>")
         else:
-            message_body = "연결된 MMS 문구가 없습니다."
+            message_body = (
+                str(message_bundle.get("_diagnostic", "") or "").strip()
+                or "연결된 MMS/RCS 문구가 없습니다."
+            )
+            message_body = _html.escape(message_body)
         st.markdown(
             '<div class="asset-card asset-message-card weekly-message-card" '
             'style="min-height:390px; max-height:390px; overflow-y:auto;">'
