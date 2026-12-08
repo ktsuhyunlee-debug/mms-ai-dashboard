@@ -17327,7 +17327,6 @@ def _build_monthly_performance_bundle_range(
 
 
 _COUPON_SOURCE_COLUMNS = {
-    "쿠폰 미적용": ["상품쿠폰미적용", "상품 쿠폰 미적용", "쿠폰미적용"],
     "5천원 적용": ["상품쿠폰적용(5000)", "상품쿠폰적용(5,000)", "상품쿠폰적용5000"],
     "3천원 적용": ["상품쿠폰적용(3000)", "상품쿠폰적용(3,000)", "상품쿠폰적용3000"],
     "그 외 적용": ["상품쿠폰적용(나머지)", "상품 쿠폰 적용(나머지)", "상품쿠폰적용나머지"],
@@ -17380,10 +17379,15 @@ def _prepare_coupon_rows(product_rows: pd.DataFrame) -> tuple[pd.DataFrame, list
         values = work[column] if column in work.columns else pd.Series(0, index=work.index)
         work[column] = pd.to_numeric(values, errors="coerce").fillna(0)
 
+    # 제공된 세 종류의 쿠폰 적용 실적만 합산합니다.
+    # 원본에 미적용 건수가 없으므로 0으로 가정하거나 전체 쿠폰 사용률을 만들지 않습니다.
     work["쿠폰 적용 합계"] = work["5천원 적용"] + work["3천원 적용"] + work["그 외 적용"]
-    work["쿠폰 집계건수"] = work["쿠폰 미적용"] + work["쿠폰 적용 합계"]
-    work["미적용 비중"] = safe_div(work["쿠폰 미적용"], work["쿠폰 집계건수"]).fillna(0)
-    work["적용 비중"] = safe_div(work["쿠폰 적용 합계"], work["쿠폰 집계건수"]).fillna(0)
+    for source, label in [
+        ("5천원 적용", "5천원 비중"),
+        ("3천원 적용", "3천원 비중"),
+        ("그 외 적용", "그 외 비중"),
+    ]:
+        work[label] = safe_div(work[source], work["쿠폰 적용 합계"]).fillna(0)
     work["_coupon_product_key"] = _product_mix_product_keys(work)
     # 코드와 상품명이 모두 비어 있는 예외 행도 서로 다른 상품으로 세어
     # 월·주차·일자 상품수가 로우 수보다 과소 집계되지 않도록 합니다.
@@ -17403,15 +17407,17 @@ def _coupon_group_summary(work: pd.DataFrame, group_columns: list[str]) -> pd.Da
         상품수=("_coupon_product_key", "nunique"),
         주문건수=("주문건수", "sum"),
         주문금액=("주문금액", "sum"),
-        쿠폰집계건수=("쿠폰 집계건수", "sum"),
-        미적용=("쿠폰 미적용", "sum"),
         오천원적용=("5천원 적용", "sum"),
         삼천원적용=("3천원 적용", "sum"),
         기타적용=("그 외 적용", "sum"),
         적용합계=("쿠폰 적용 합계", "sum"),
     )
-    grouped["미적용 비중"] = safe_div(grouped["미적용"], grouped["쿠폰집계건수"]).fillna(0)
-    grouped["적용 비중"] = safe_div(grouped["적용합계"], grouped["쿠폰집계건수"]).fillna(0)
+    for source, label in [
+        ("오천원적용", "5천원 비중"),
+        ("삼천원적용", "3천원 비중"),
+        ("기타적용", "그 외 비중"),
+    ]:
+        grouped[label] = safe_div(grouped[source], grouped["적용합계"]).fillna(0)
     return grouped
 
 
@@ -17420,7 +17426,6 @@ def _coupon_format_summary(summary: pd.DataFrame, leading_columns: list[str]) ->
         return pd.DataFrame()
     view = summary.copy()
     rename_map = {
-        "쿠폰집계건수": "쿠폰 집계건수",
         "오천원적용": "5천원 적용",
         "삼천원적용": "3천원 적용",
         "기타적용": "그 외 적용",
@@ -17428,17 +17433,17 @@ def _coupon_format_summary(summary: pd.DataFrame, leading_columns: list[str]) ->
     }
     view = view.rename(columns=rename_map)
     ordered = leading_columns + [
-        "상품수", "주문건수", "주문금액", "쿠폰 집계건수", "미적용", "미적용 비중",
-        "5천원 적용", "3천원 적용", "그 외 적용", "적용 합계", "적용 비중",
+        "상품수", "주문건수", "주문금액", "5천원 적용", "3천원 적용",
+        "그 외 적용", "적용 합계", "5천원 비중", "3천원 비중", "그 외 비중",
     ]
     view = view[[column for column in ordered if column in view.columns]].copy()
     for column in [
-        "상품수", "주문건수", "주문금액", "쿠폰 집계건수", "미적용",
-        "5천원 적용", "3천원 적용", "그 외 적용", "적용 합계",
+        "상품수", "주문건수", "주문금액", "5천원 적용",
+        "3천원 적용", "그 외 적용", "적용 합계",
     ]:
         if column in view.columns:
             view[column] = pd.to_numeric(view[column], errors="coerce").fillna(0).round().astype(int)
-    for column in ["미적용 비중", "적용 비중"]:
+    for column in ["5천원 비중", "3천원 비중", "그 외 비중"]:
         if column in view.columns:
             view[column] = pd.to_numeric(view[column], errors="coerce").fillna(0) * 100
     return clean_identifier_columns(view)
@@ -17479,26 +17484,25 @@ def _coupon_table_style(view: pd.DataFrame):
     formatters = {}
     for column in [
         "전시순서", "상품수", "주문건수", "주문수량", "주문금액",
-        "쿠폰 집계건수", "미적용", "쿠폰 미적용", "5천원 적용",
-        "3천원 적용", "그 외 적용", "적용 합계",
+        "5천원 적용", "3천원 적용", "그 외 적용", "적용 합계",
     ]:
         if column in view.columns:
             formatters[column] = "{:,.0f}"
-    for column in ["미적용 비중", "적용 비중"]:
+    for column in ["5천원 비중", "3천원 비중", "그 외 비중"]:
         if column in view.columns:
             formatters[column] = "{:.1f}%"
 
     styled = view.style.format(formatters, na_rep="-")
-    if "미적용 비중" in view.columns:
-        styled = styled.map(
-            lambda value: _share_background(value, "254, 202, 202"),
-            subset=["미적용 비중"],
-        )
-    if "적용 비중" in view.columns:
-        styled = styled.map(
-            lambda value: _share_background(value, "191, 219, 254"),
-            subset=["적용 비중"],
-        )
+    for column, color in [
+        ("5천원 비중", "191, 219, 254"),
+        ("3천원 비중", "210, 217, 248"),
+        ("그 외 비중", "225, 230, 237"),
+    ]:
+        if column in view.columns:
+            styled = styled.map(
+                lambda value, rgb=color: _share_background(value, rgb),
+                subset=[column],
+            )
     return styled
 
 
@@ -20216,9 +20220,9 @@ elif menu == "월간실적":
 elif menu == "쿠폰사용현황":
     st.markdown('<div class="section-title">🎟️ 쿠폰 사용 현황</div>', unsafe_allow_html=True)
     st.caption(
-        "상품 시트의 상품쿠폰미적용·상품쿠폰적용(5000)·상품쿠폰적용(3000)·"
-        "상품쿠폰적용(나머지) 원본값 집계 기준입니다. "
-        "월을 선택하면 주차별, 주차를 선택하면 일자별, 일자를 선택하면 상품별 현황이 이어집니다."
+        "상품 시트의 상품쿠폰적용(5000)·상품쿠폰적용(3000)·상품쿠폰적용(나머지) "
+        "3개 원본 컬럼을 집계합니다. 월 → 주차 → 일자 → 상품 순서로 확인할 수 있습니다. "
+        "미적용 건수는 원본에 없어 집계하지 않습니다."
     )
 
     coupon_rows, coupon_missing_columns = _prepare_coupon_rows(products)
@@ -20321,23 +20325,20 @@ elif menu == "쿠폰사용현황":
         st.stop()
 
     coupon_product_count = int(coupon_work["_coupon_product_key"].nunique())
-    coupon_unapplied = float(coupon_work["쿠폰 미적용"].sum())
+    coupon_order_count = float(coupon_work["주문건수"].sum())
     coupon_5000 = float(coupon_work["5천원 적용"].sum())
     coupon_3000 = float(coupon_work["3천원 적용"].sum())
     coupon_other = float(coupon_work["그 외 적용"].sum())
     coupon_applied = coupon_5000 + coupon_3000 + coupon_other
-    coupon_total = coupon_unapplied + coupon_applied
-    coupon_unapplied_share = coupon_unapplied / coupon_total if coupon_total else 0.0
-    coupon_applied_share = coupon_applied / coupon_total if coupon_total else 0.0
 
     st.markdown('<div class="subsection-title">핵심 현황</div>', unsafe_allow_html=True)
     coupon_cards = [
         ("상품수", f"{coupon_product_count:,}개"),
-        ("쿠폰 집계건수", f"{int(round(coupon_total)):,}건"),
-        ("미적용", f"{int(round(coupon_unapplied)):,}건"),
-        ("미적용 비중", f"{coupon_unapplied_share * 100:.1f}%"),
-        ("적용 합계", f"{int(round(coupon_applied)):,}건"),
-        ("적용 비중", f"{coupon_applied_share * 100:.1f}%"),
+        ("주문건수", f"{int(round(coupon_order_count)):,}건"),
+        ("쿠폰 적용 합계", f"{int(round(coupon_applied)):,}건"),
+        ("5천원 적용", f"{int(round(coupon_5000)):,}건"),
+        ("3천원 적용", f"{int(round(coupon_3000)):,}건"),
+        ("그 외 적용", f"{int(round(coupon_other)):,}건"),
     ]
     coupon_card_cols = st.columns(6)
     for coupon_card_col, (label, value) in zip(coupon_card_cols, coupon_cards):
@@ -20349,10 +20350,8 @@ elif menu == "쿠폰사용현황":
                 unsafe_allow_html=True,
             )
     st.caption(
-        f"5천원 적용 {int(round(coupon_5000)):,}건 · "
-        f"3천원 적용 {int(round(coupon_3000)):,}건 · "
-        f"그 외 적용 {int(round(coupon_other)):,}건 · "
-        "그 외 적용은 상품쿠폰적용(나머지) 원본값입니다."
+        "비중은 세 쿠폰 유형의 적용 합계 내 구성비입니다. "
+        "전체 주문 대비 쿠폰 사용률은 미적용 데이터가 없어 표시하지 않습니다."
     )
 
     coupon_work["_coupon_month"] = pd.to_datetime(
@@ -20500,23 +20499,16 @@ elif menu == "쿠폰사용현황":
         ]
         target_parts.append(" ".join(value for value in values if value))
     product_coupon_rows["타겟"] = target_parts
-    product_coupon_rows["쿠폰 집계건수"] = (
-        product_coupon_rows["쿠폰 미적용"]
-        + product_coupon_rows["5천원 적용"]
-        + product_coupon_rows["3천원 적용"]
-        + product_coupon_rows["그 외 적용"]
-    )
-    product_coupon_rows["적용 합계"] = (
-        product_coupon_rows["5천원 적용"]
-        + product_coupon_rows["3천원 적용"]
-        + product_coupon_rows["그 외 적용"]
-    )
-    product_coupon_rows["미적용 비중"] = safe_div(
-        product_coupon_rows["쿠폰 미적용"], product_coupon_rows["쿠폰 집계건수"]
-    ).fillna(0)
-    product_coupon_rows["적용 비중"] = safe_div(
-        product_coupon_rows["적용 합계"], product_coupon_rows["쿠폰 집계건수"]
-    ).fillna(0)
+    # 쿠폰 유형별 실적과 구성비는 _prepare_coupon_rows에서 이미 계산되었습니다.
+    product_coupon_rows["적용 합계"] = product_coupon_rows["쿠폰 적용 합계"]
+    for source, label in [
+        ("5천원 적용", "5천원 비중"),
+        ("3천원 적용", "3천원 비중"),
+        ("그 외 적용", "그 외 비중"),
+    ]:
+        product_coupon_rows[label] = safe_div(
+            product_coupon_rows[source], product_coupon_rows["적용 합계"]
+        ).fillna(0)
     product_coupon_rows["일자"] = pd.to_datetime(
         product_coupon_rows["_date"], errors="coerce"
     ).dt.strftime("%Y-%m-%d")
@@ -20537,22 +20529,21 @@ elif menu == "쿠폰사용현황":
 
     product_coupon_columns = [
         "일자", "시간대", "발송 유형", "소재", "타겟", "전시순서", "알파코드", "쇼라코드", "상품명",
-        "재편성", "주문건수", "주문수량", "주문금액", "쿠폰 집계건수",
-        "쿠폰 미적용", "미적용 비중", "5천원 적용", "3천원 적용", "그 외 적용",
-        "적용 합계", "적용 비중",
+        "재편성", "주문건수", "주문수량", "주문금액", "5천원 적용", "3천원 적용", "그 외 적용",
+        "적용 합계", "5천원 비중", "3천원 비중", "그 외 비중",
     ]
     product_coupon_view = product_coupon_rows[
         [column for column in product_coupon_columns if column in product_coupon_rows.columns]
     ].copy()
     for column in [
-        "전시순서", "주문건수", "주문수량", "주문금액", "쿠폰 집계건수",
-        "쿠폰 미적용", "5천원 적용", "3천원 적용", "그 외 적용", "적용 합계",
+        "전시순서", "주문건수", "주문수량", "주문금액",
+        "5천원 적용", "3천원 적용", "그 외 적용", "적용 합계",
     ]:
         if column in product_coupon_view.columns:
             product_coupon_view[column] = pd.to_numeric(
                 product_coupon_view[column], errors="coerce"
             ).fillna(0).round().astype(int)
-    for column in ["미적용 비중", "적용 비중"]:
+    for column in ["5천원 비중", "3천원 비중", "그 외 비중"]:
         if column in product_coupon_view.columns:
             product_coupon_view[column] = pd.to_numeric(
                 product_coupon_view[column], errors="coerce"
