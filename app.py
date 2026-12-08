@@ -4146,7 +4146,7 @@ def _weekly_graph_aggregate(sw: pd.DataFrame) -> pd.DataFrame:
     else:
         weekday_map = {0: "월", 1: "화", 2: "수", 3: "목", 4: "금", 5: "토", 6: "일"}
         d["_graph_weekday"] = d["_graph_date"].dt.dayofweek.map(weekday_map)
-    d["_graph_channel"] = _weekly_send_type_series(d)
+    d["_graph_channel"] = _weekly_kpi_channel_series(d)
     material_col = first_col(d, ["소재", "소재명"])
     d["_graph_material"] = (
         d[material_col].fillna("").astype(str).str.strip() if material_col else ""
@@ -19181,7 +19181,7 @@ elif menu == "주간실적":
         unsafe_allow_html=True,
     )
     weekly_core = _menu_cache_get(
-        "weekly_core_bundle_v9_period",
+        "weekly_core_bundle_v10_period_colors",
         (int(selected_year), str(week), _weekly_period_token),
         lambda: _build_weekly_core_bundle(
             int(selected_year), str(week), pw, sw
