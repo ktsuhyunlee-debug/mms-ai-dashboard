@@ -12921,6 +12921,43 @@ def _target_overview_ad_flags(df: pd.DataFrame) -> tuple[pd.Series, bool]:
     return is_ad, has_info
 
 
+def _target_composition_stats_by_group(
+    target_products: pd.DataFrame | None,
+) -> dict[str, dict[str, str]]:
+    """상품 구성 비교와 동일한 원본 상품 행 기준으로 타겟별 개수·비중을 표시합니다."""
+    categories = [
+        "최저가 미확보 상품", "300만원 이상 상품", "100만원 미만 상품",
+        "재편성", "유사신규 / 신규(타겟)", "신규",
+    ]
+    target_names = ["전체", "3040 남성", "5060 남성", "3040 여성", "5060 여성"]
+    empty_result = {name: {category: "-" for category in categories} for name in target_names}
+    if target_products is None or target_products.empty:
+        return empty_result
+
+    work = target_products.copy()
+    gender = work.get("성별", pd.Series("", index=work.index)).fillna("").astype(str).str.strip()
+    gender = gender.replace({"남": "남성", "여": "여성"})
+    age = work.get("연령", pd.Series("", index=work.index)).map(clean_identifier_value)
+    work["_target_composition_name"] = (age + " " + gender).str.strip()
+
+    for name in target_names:
+        part = work if name == "전체" else work.loc[work["_target_composition_name"].eq(name)]
+        if part.empty:
+            # 타겟에 편성 상품이 없는 것은 0개이며, 비중 분모가 없어 '-'로 표시합니다.
+            empty_result[name] = {category: "0개 (-)" for category in categories}
+            continue
+        # 공용 상품 구성 비교 메뉴와 동일한 300만원/100만원/최저가/구분 분류 함수를 이용합니다.
+        metrics = _product_mix_period_metrics(part, pd.DataFrame(), set())
+        empty_result[name] = {
+            category: (
+                f"{int(metrics.get(("유사신규" if category == "유사신규 / 신규(타겟)" else category) + "_개수", 0)):,}개 "
+                f"({float(metrics.get(("유사신규" if category == "유사신규 / 신규(타겟)" else category) + "_비중", 0.0)):.1f}%)"
+            )
+            for category in categories
+        }
+    return empty_result
+
+
 def _build_target_overview_table(
     target_sends: pd.DataFrame, target_products: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, bool]:
@@ -12934,6 +12971,8 @@ def _build_target_overview_table(
     metric_rows = [
         "발송횟수", "주문금액", "주문건수", "1회 주문금액", "1회 주문건수",
         "발송건수", "클릭수", "CTR", "CVR", "SPM", "객단가",
+        "최저가 미확보 상품", "300만원 이상 상품", "100만원 미만 상품",
+        "재편성", "유사신규 / 신규(타겟)", "신규",
     ]
     output = pd.DataFrame({"지표": metric_rows})
     if target_sends is None or target_sends.empty:
@@ -12961,6 +13000,7 @@ def _build_target_overview_table(
         return f"{numerator / runs:,.0f}{unit}" if runs > 0 else "-"
 
     total_runs = int(d["_target_run_key"].nunique())
+    composition = _target_composition_stats_by_group(target_products)
     for heading in headings:
         subset = d if heading == "전체" else d.loc[d["_target_label"].eq(heading)]
         runs = int(subset["_target_run_key"].nunique())
@@ -12980,6 +13020,10 @@ def _build_target_overview_table(
             f"{orders / clicks * 100:.1f}%" if clicks > 0 else "-",
             f"{amount / sent:.1f}원" if sent > 0 else "-",
             f"{amount / orders:,.0f}원" if orders > 0 else "-",
+            *[composition[heading][category] for category in [
+                "최저가 미확보 상품", "300만원 이상 상품", "100만원 미만 상품",
+                "재편성", "유사신규 / 신규(타겟)", "신규",
+            ]],
         ]
     return output, False
 
@@ -13017,6 +13061,33 @@ def _build_target_monthly_overview_table(
         monthly_views.append(monthly)
 
     return pd.concat(monthly_views, ignore_index=True)[columns] if monthly_views else pd.DataFrame(columns=columns)
+
+
+def _build_target_weekly_overview_table(
+    target_sends: pd.DataFrame, target_products: pd.DataFrame | None = None,
+) -> pd.DataFrame:
+    """선택 기간의 날짜를 월요일 시작 7일 단위로 나눠 타겟 지표와 상품구성을 집계."""
+    columns = ["주차", "지표", "전체", "3040 남성", "5060 남성", "3040 여성", "5060 여성"]
+    if target_sends is None or target_sends.empty or "_date" not in target_sends.columns:
+        return pd.DataFrame(columns=columns)
+
+    send_dates = pd.to_datetime(target_sends["_date"], errors="coerce").dt.normalize()
+    send_week = send_dates - pd.to_timedelta(send_dates.dt.weekday, unit="D")
+    if isinstance(target_products, pd.DataFrame) and not target_products.empty and "_date" in target_products.columns:
+        product_dates = pd.to_datetime(target_products["_date"], errors="coerce").dt.normalize()
+        product_week = product_dates - pd.to_timedelta(product_dates.dt.weekday, unit="D")
+    else:
+        product_week = None
+
+    records = []
+    for week in sorted(send_week.dropna().unique()):
+        start = pd.Timestamp(week)
+        week_sends = target_sends.loc[send_week.eq(start)].copy()
+        week_products = target_products.loc[product_week.eq(start)].copy() if product_week is not None else None
+        table, _ = _build_target_overview_table(week_sends, week_products)
+        table.insert(0, "주차", f"{start.year}년 {start.month:02d}{start.day:02d}주차")
+        records.append(table)
+    return pd.concat(records, ignore_index=True)[columns] if records else pd.DataFrame(columns=columns)
 
 
 def _target_analysis_raw_fast(data: pd.DataFrame, group_keys: list[str]) -> pd.DataFrame:
@@ -13575,12 +13646,8 @@ def _product_mix_period_metrics(
         if operation_labels is not None:
             operation_labels = operation_labels.reindex(product_rows.index).fillna("").astype(str).str.strip()
             rerun_mask = operation_labels.str.contains("재편성", na=False)
-            similar_mask = operation_labels.str.contains("유사신규", na=False) & ~rerun_mask
-            new_mask = (
-                operation_labels.str.contains("신규", na=False)
-                & ~operation_labels.str.contains("유사신규", na=False)
-                & ~rerun_mask
-            )
+            similar_mask = _operation_similar_target_mask(operation_labels) & ~rerun_mask
+            new_mask = operation_labels.str.contains("신규", na=False) & ~similar_mask & ~rerun_mask
             counts["재편성"] = int(rerun_mask.sum())
             counts["유사신규"] = int(similar_mask.sum())
             counts["신규"] = int(new_mask.sum())
@@ -13799,6 +13866,182 @@ def _build_product_mix_comparison(
     }
 
 
+# 성과 비교 분석: 상품 편성/타겟 성과 공통 17개 지표를 한 행에 배치합니다.
+_COMPARE17_BASE_METRICS = [
+    "발송횟수", "주문금액", "주문건수", "1회 주문금액", "1회 주문건수",
+    "발송건수", "클릭수", "CTR", "CVR", "SPM", "객단가",
+]
+_COMPARE17_COMPOSITION = [
+    "최저가 미확보 상품", "300만원 이상 상품", "100만원 미만 상품",
+    "재편성", "유사신규 / 신규(타겟)", "신규",
+]
+_COMPARE17_TARGETS = ["전체", "3040 남성", "5060 남성", "3040 여성", "5060 여성"]
+
+
+def _comparison17_period_keys(data: pd.DataFrame, unit: str) -> pd.Series:
+    """선택 기간 전체/달력 월/월요일 시작 주차 기준의 비교 키."""
+    if data is None or data.empty or "_date" not in data.columns:
+        return pd.Series(dtype="object", index=data.index if isinstance(data, pd.DataFrame) else None)
+    dates = pd.to_datetime(data["_date"], errors="coerce").dt.normalize()
+    if unit == "기간 전체":
+        return pd.Series("all", index=data.index, dtype="object").where(dates.notna(), "")
+    if unit == "월별":
+        return dates.dt.strftime("%Y-%m").fillna("")
+    starts = dates - pd.to_timedelta(dates.dt.weekday, unit="D")
+    return starts.dt.strftime("%Y-%m-%d").fillna("")
+
+
+def _comparison17_target_labels(data: pd.DataFrame) -> pd.Series:
+    if data is None or data.empty:
+        return pd.Series(dtype="object", index=data.index if isinstance(data, pd.DataFrame) else None)
+    gender = data.get("성별", pd.Series("", index=data.index)).fillna("").astype(str).str.strip()
+    gender = gender.replace({"남": "남성", "여": "여성"})
+    age = data.get("연령", pd.Series("", index=data.index)).map(clean_identifier_value)
+    return (age + " " + gender).str.strip()
+
+
+def _comparison17_display_value(metric: str, values: dict) -> str:
+    """기존 상품 구성 공용 계산식의 비율을 재계산하지 않고 표시만 정리합니다."""
+    source = "유사신규" if metric == "유사신규 / 신규(타겟)" else metric
+    if metric in _COMPARE17_COMPOSITION:
+        total = int(values.get("전체 상품수", 0))
+        if not total:
+            return "—"  # 상품 원본이 없으면 0%라고 단정하지 않습니다.
+        count = int(values.get(f"{source}_개수", 0))
+        share = values.get(f"{source}_비중", pd.NA)
+        return f"{count:,}개 ({float(share):.1f}%)" if pd.notna(share) else f"{count:,}개 (—)"
+    number = values.get(metric, pd.NA)
+    if number is None or pd.isna(number):
+        return "—"
+    number = float(number)
+    if metric in {"CTR", "CVR"}:
+        return f"{number:.1f}%"
+    if metric == "SPM":
+        return f"{number:,.1f}원"
+    if metric in {"주문금액", "1회 주문금액", "객단가"}:
+        return f"{number:,.0f}원"
+    if metric in {"발송횟수", "클릭수"}:
+        return f"{number:,.0f}회"
+    return f"{number:,.0f}건"
+
+
+def _build_comparison17_table(
+    products_source: pd.DataFrame, sends_source: pd.DataFrame,
+    start, end, channel: str, unit: str, analysis: str,
+) -> pd.DataFrame:
+    """조회 단위×분석 기준별 11개 실적+6개 편성 지표를 한 표로 생성.
+
+    기존 상품구성비교의 _product_mix_period_metrics를 공통으로 사용하므로
+    MMS/RCS 병행 회차, CTR/CVR/SPM 및 신규(타겟) 분류 기준이 일관됩니다.
+    """
+    start_ts, end_ts = pd.Timestamp(start).normalize(), pd.Timestamp(end).normalize()
+    work = []
+    for src in (products_source, sends_source):
+        data = src.copy() if isinstance(src, pd.DataFrame) else pd.DataFrame()
+        if data.empty or "_date" not in data.columns:
+            work.append(data.iloc[0:0].copy())
+            continue
+        dates = pd.to_datetime(data["_date"], errors="coerce").dt.normalize()
+        work.append(data.loc[dates.between(start_ts, end_ts, inclusive="both")].copy())
+    product_data, send_data = work
+
+    if channel in {"MMS", "RCS"}:
+        # 상품 시트에 채널이 없으면 기존 월간 판별 로직으로 발송 RAW와 매칭합니다.
+        if not product_data.empty:
+            product_channel = _monthly_product_channels(product_data, send_data)
+            product_data = product_data.loc[product_channel.eq(channel)].copy()
+        if not send_data.empty:
+            send_channel = _weekly_kpi_channel_series(send_data)
+            send_data = send_data.loc[send_channel.eq(channel)].copy()
+
+    for data in (product_data, send_data):
+        data["_compare17_period"] = _comparison17_period_keys(data, unit)
+        if analysis == "타겟 성과 분석":
+            data["_compare17_target"] = _comparison17_target_labels(data)
+
+    all_periods = sorted(set(product_data.get("_compare17_period", pd.Series(dtype="object")))
+                         | set(send_data.get("_compare17_period", pd.Series(dtype="object"))))
+    all_periods = [x for x in all_periods if x]
+    rows = []
+    for period in all_periods:
+        period_products = product_data.loc[product_data["_compare17_period"].eq(period)]
+        period_sends = send_data.loc[send_data["_compare17_period"].eq(period)]
+        if unit == "기간 전체":
+            period_label = "기간 전체"
+        elif unit == "월별":
+            year, month = period.split("-")
+            period_label = f"{year}년 {month}월"
+        else:
+            week_start = pd.Timestamp(period)
+            period_label = f"{week_start.year}년 {week_start.month:02d}월 {week_start.day:02d}일 주차"
+        target_names = _COMPARE17_TARGETS if analysis == "타겟 성과 분석" else [None]
+        for target in target_names:
+            if target is None or target == "전체":
+                filtered_products, filtered_sends = period_products, period_sends
+            else:
+                filtered_products = period_products.loc[period_products["_compare17_target"].eq(target)]
+                filtered_sends = period_sends.loc[period_sends["_compare17_target"].eq(target)]
+            metrics = _product_mix_period_metrics(filtered_products, filtered_sends, set())
+            row = {"기간": period_label}
+            if target is not None:
+                row["타겟"] = target
+            for metric in _COMPARE17_BASE_METRICS + _COMPARE17_COMPOSITION:
+                row[metric] = _comparison17_display_value(metric, metrics)
+            rows.append(row)
+    columns = ["기간"] + (["타겟"] if analysis == "타겟 성과 분석" else []) + _COMPARE17_BASE_METRICS + _COMPARE17_COMPOSITION
+    return pd.DataFrame(rows, columns=columns)
+
+
+def _comparison17_html(view: pd.DataFrame) -> str:
+    """17개 실적 컬럼을 한 표에 표시하고 기간·타겟 열을 가로스크롤에서 고정."""
+    if view is None or view.empty:
+        return '<div style="padding:18px;">선택 조건에 해당하는 데이터가 없습니다.</div>'
+    has_target = "타겟" in view.columns
+    header = "".join(
+        '<th class="compare17-category' + (' compare17-category-start' if name == _COMPARE17_COMPOSITION[0] else '') + '">' + _html.escape(str(name)) + '</th>'
+        if name in _COMPARE17_COMPOSITION else
+        '<th>' + _html.escape(str(name)) + '</th>'
+        for name in view.columns
+    )
+    previous = None
+    body = []
+    for _, row in view.iterrows():
+        current = row["기간"]
+        new_period = current != previous
+        previous = current
+        cells = []
+        for name in view.columns:
+            value = str(row[name])
+            classes = []
+            if name in {"기간", "타겟"}:
+                classes.append("compare17-sticky")
+            if name in _COMPARE17_COMPOSITION:
+                classes.append("compare17-category")
+                if name == _COMPARE17_COMPOSITION[0]:
+                    classes.append("compare17-category-start")
+            class_text = (' class="' + ' '.join(classes) + '"') if classes else ''
+            cells.append(f'<td{class_text}>{_html.escape(value)}</td>')
+        body.append(f'<tr{" class=compare17-period-start" if new_period else ""}>' + ''.join(cells) + '</tr>')
+    return ("""<style>
+      .compare17-scroll {overflow:auto;max-height:660px;width:100%;border:1px solid #e4e8ef;border-radius:12px;background:#fff;}
+      .compare17-table {border-collapse:separate;border-spacing:0;font-size:12px;line-height:1.5;white-space:nowrap;width:max-content;min-width:100%;}
+      .compare17-table th,.compare17-table td {box-sizing:border-box;border-right:1px solid #edf0f5;border-bottom:1px solid #edf0f5;padding:10px 13px;text-align:right;font-variant-numeric:tabular-nums;}
+      .compare17-table th {position:sticky;top:0;z-index:3;background:#edf3fc;color:#334155;font-weight:800;text-align:center;}
+      .compare17-table td {color:#253145;}
+      .compare17-table tr.compare17-period-start td {border-top:2px solid #dce5f4;}
+      .compare17-table td:first-child,.compare17-table th:first-child {position:sticky;left:0;min-width:175px;width:175px;max-width:175px;text-align:left;background:#f7faff;z-index:2;font-weight:700;}
+      .compare17-table th:first-child {z-index:5;background:#e9f0fc;}
+      .compare17-table:has(th:nth-child(19)) td:nth-child(2),
+      .compare17-table:has(th:nth-child(19)) th:nth-child(2) {position:sticky;left:175px;min-width:110px;text-align:left;background:#f7faff;z-index:2;font-weight:700;}
+      .compare17-table:has(th:nth-child(19)) th:nth-child(2) {z-index:5;background:#e9f0fc;}
+      .compare17-table .compare17-category {background:#f5f8ff;}
+      .compare17-table th.compare17-category {background:#e7efff;color:#204b9f;}
+      .compare17-table tr:hover td:not(.compare17-sticky) {background:#f6f9ff;}
+      .compare17-table .compare17-category-start {border-left:2px solid #b4cdfb;}
+    </style><div class="compare17-scroll"><table class="compare17-table"><thead><tr>""" + header +
+        '</tr></thead><tbody>' + ''.join(body) + '</tbody></table></div>')
+
+
 def _product_mix_comparison_html(
     summary: pd.DataFrame,
     column_keys: list[str],
@@ -13855,7 +14098,7 @@ def _product_mix_comparison_html(
             ("300만원 이상 상품", "300만원 이상 상품", "count_share"),
             ("100만원 미만 상품", "100만원 미만 상품", "count_share"),
             ("재편성", "재편성", "count_share"),
-            ("유사신규", "유사신규", "count_share"),
+            ("유사신규 / 신규(타겟)", "유사신규", "count_share"),
             ("신규", "신규", "count_share"),
         ]
     else:
@@ -13876,7 +14119,7 @@ def _product_mix_comparison_html(
             ("300만원 이상 상품", "300만원 이상 상품", "count_share"),
             ("100만원 미만 상품", "100만원 미만 상품", "count_share"),
             ("재편성", "재편성", "count_share"),
-            ("유사신규", "유사신규", "count_share"),
+            ("유사신규 / 신규(타겟)", "유사신규", "count_share"),
             ("신규", "신규", "count_share"),
         ]
 
@@ -14147,6 +14390,12 @@ def _factor_basic_metrics(
     top30_keys: set[str],
 ) -> dict:
     mix = _product_mix_period_metrics(product_rows, send_rows, top30_keys)
+    # 실적 요인 분석만 주간/월간과 동일하게 신규(타겟)을 유사신규에 합산합니다.
+    # 공용 상품 구성 비교 메뉴의 집계 기준은 변경하지 않습니다.
+    operation_mix = _weekly_operation_mix(product_rows)
+    for name in ("유사신규", "신규"):
+        mix[f"{name}_개수"] = operation_mix[name]["count"]
+        mix[f"{name}_비중"] = operation_mix[name]["share"] * 100
     send_col = first_col(send_rows, ["발송 성공 건수", "총 발송 건수"]) if not send_rows.empty else None
     click_col = first_col(send_rows, ["클릭 수(uniq)", "클릭 수"]) if not send_rows.empty else None
     sent = _factor_numeric_sum(send_rows, send_col)
@@ -14497,7 +14746,7 @@ def _factor_composition_table(current: dict, previous: dict) -> pd.DataFrame:
             score = -float(delta) if label in inverse and pd.notna(delta) else (float(delta) if pd.notna(delta) else 0)
             judgment = "상승 요인" if score > 0.1 else ("하락 요인" if score < -0.1 else "유사")
         rows.append({
-            "구분": label,
+            "구분": "유사신규 / 신규(타겟)" if label == "유사신규" else label,
             "비교 기간": f"{prev_count:,}개 ({float(prev_share):.1f}%)" if pd.notna(prev_share) else f"{prev_count:,}개 (-)",
             "기준 기간": f"{cur_count:,}개 ({float(cur_share):.1f}%)" if pd.notna(cur_share) else f"{cur_count:,}개 (-)",
             "개수 증감": cur_count - prev_count,
@@ -14800,8 +15049,8 @@ def _build_factor_analysis_bundle(
             mms_products,
         ),
         "composition": _factor_composition_table(current_metrics, previous_metrics),
-        "current_operation_performance": _monthly_operation_performance(current_products),
-        "compare_operation_performance": _monthly_operation_performance(previous_products),
+        "current_operation_performance": _monthly_operation_performance(current_products, include_target_new=True),
+        "compare_operation_performance": _monthly_operation_performance(previous_products, include_target_new=True),
         "targets": target_table,
         "materials": _factor_material_table(current_sends, previous_sends, messages),
         "operations": _factor_operation_table(
@@ -17694,7 +17943,7 @@ def _coupon_dashboard_chart(summary: pd.DataFrame, labels: list[str], *, estimat
 _menu_options = [
     "홈", "일일실적", "주간실적", "월간실적", "쿠폰사용현황", "실적요인분석",
     "상품구성비교", "상품구분", "타겟별베스트상품",
-    "타겟분석", "SEG분석", "편성 프로그램",
+    "타겟분석", "성과비교분석", "SEG분석", "편성 프로그램",
 ]
 _menu_slug_to_name = {
     "home": "홈",
@@ -17707,6 +17956,7 @@ _menu_slug_to_name = {
     "target": "타겟분석",
     "target-best": "타겟별베스트상품",
     "product-mix": "상품구성비교",
+    "compare": "성과비교분석",
     "seg-effect": "SEG분석",
     "planning": "편성 프로그램",
 }
@@ -17720,14 +17970,13 @@ _menu_groups = [
         ("월간실적", "월간실적"),
         ("쿠폰 사용 현황", "쿠폰사용현황"),
         ("실적 요인 분석", "실적요인분석"),
+        ("성과 비교 분석", "성과비교분석"),
     ]),
     ("상품 분석", [
-        ("상품 구성 비교", "상품구성비교"),
         ("상품별 성과", "상품구분"),
         ("타겟별 베스트", "타겟별베스트상품"),
     ]),
     ("타겟 분석", [
-        ("타겟별 성과", "타겟분석"),
         ("SEG 전후 비교", "SEG분석"),
     ]),
     ("운영", [
@@ -17747,6 +17996,12 @@ def _set_dashboard_active_menu(internal_name: str):
         pass
 
 _query_menu = _get_query_param("menu").strip().lower()
+# 기존 단독 메뉴 URL은 통합 성과 비교 분석 메뉴로 연결하고 탭 위치를 유지합니다.
+if _query_menu in {"product-mix", "target"}:
+    st.session_state["compare_analysis_view"] = (
+        "상품 편성 분석" if _query_menu == "product-mix" else "타겟 성과 분석"
+    )
+    _query_menu = "compare"
 if _query_menu == "monthly-v2":  # 이전 월간 V2 공유 URL은 통합 월간 메뉴로 연결
     _query_menu = "monthly"
 _query_menu_name = _menu_slug_to_name.get(_query_menu, "홈")
@@ -17798,19 +18053,107 @@ try:
         del st.query_params["send_type"]
     if menu != "일일실적" and "date" in st.query_params:
         del st.query_params["date"]
-    if menu != "상품구성비교" and "mix_month" in st.query_params:
+    if menu not in {"상품구성비교", "성과비교분석"} and "mix_month" in st.query_params:
         del st.query_params["mix_month"]
-    if menu != "상품구성비교" and "mix_type" in st.query_params:
+    if menu not in {"상품구성비교", "성과비교분석"} and "mix_type" in st.query_params:
         del st.query_params["mix_type"]
-    if menu != "상품구성비교" and "mix_view" in st.query_params:
+    if menu not in {"상품구성비교", "성과비교분석"} and "mix_view" in st.query_params:
         del st.query_params["mix_view"]
-    if menu != "상품구성비교" and "mix_start" in st.query_params:
+    if menu not in {"상품구성비교", "성과비교분석"} and "mix_start" in st.query_params:
         del st.query_params["mix_start"]
-    if menu != "상품구성비교" and "mix_end" in st.query_params:
+    if menu not in {"상품구성비교", "성과비교분석"} and "mix_end" in st.query_params:
         del st.query_params["mix_end"]
 except Exception:
     pass
 
+
+# 통합 성과 비교 분석: 상품 편성 분석(왼쪽) / 타겟 성과 분석(오른쪽).
+# 각 탭은 기간 전체/월별/주차별 11개 실적+6개 상품 구성 지표를 한 표에서 확인합니다.
+if menu == "성과비교분석":
+    st.markdown('<div class="section-title">성과 비교 분석</div>', unsafe_allow_html=True)
+    st.caption("조회 기간·발송 유형·조회 단위를 공통으로 적용하고, 17개 실적·상품 구성 지표를 한 번에 비교합니다.")
+
+    if "compare_analysis_view" not in st.session_state:
+        st.session_state["compare_analysis_view"] = "상품 편성 분석"
+    compare_analysis = st.radio(
+        "분석 기준", ["상품 편성 분석", "타겟 성과 분석"],
+        horizontal=True, key="compare_analysis_view",
+    )
+
+    _compare_dates = []
+    for _source in (products, sends):
+        if isinstance(_source, pd.DataFrame) and "_date" in _source.columns:
+            _valid_dates = pd.to_datetime(_source["_date"], errors="coerce").dropna()
+            if not _valid_dates.empty:
+                _compare_dates.extend([_valid_dates.min().date(), _valid_dates.max().date()])
+    if not _compare_dates:
+        st.info("분석할 상품·발송 데이터가 없습니다.")
+    else:
+        _compare_min, _compare_max = min(_compare_dates), max(_compare_dates)
+        for _date_key, _default in (("compare17_start", _compare_min), ("compare17_end", _compare_max)):
+            if _date_key in st.session_state:
+                _old_date = st.session_state[_date_key]
+                if not hasattr(_old_date, "year") or not (_compare_min <= _old_date <= _compare_max):
+                    st.session_state[_date_key] = _default
+
+        _compare_date_cols = st.columns([1.1, 1.1, 2.0], gap="medium")
+        with _compare_date_cols[0]:
+            compare_start = st.date_input(
+                "조회 기간 · 시작일", value=_compare_min, min_value=_compare_min,
+                max_value=_compare_max, format="YYYY-MM-DD", key="compare17_start",
+            )
+        with _compare_date_cols[1]:
+            compare_end = st.date_input(
+                "조회 기간 · 종료일", value=_compare_max, min_value=_compare_min,
+                max_value=_compare_max, format="YYYY-MM-DD", key="compare17_end",
+            )
+        with _compare_date_cols[2]:
+            compare_channel = st.radio(
+                "발송 유형", ["전체", "MMS", "RCS"],
+                horizontal=True, key="compare17_channel",
+            )
+        compare_unit = st.radio(
+            "조회 단위", ["기간 전체", "월별", "주차별"],
+            index=1, horizontal=True, key="compare17_unit",
+        )
+
+        if compare_start > compare_end:
+            st.warning("조회 시작일은 종료일보다 늦을 수 없습니다.")
+        else:
+            _compare_version = st.session_state.get("data_version") or (
+                f"{id(products)}:{len(products)}:{id(sends)}:{len(sends)}"
+            )
+            compare_view = _menu_cache_get(
+                "compare_17_metrics_single_table_v1",
+                (str(_compare_version), str(compare_start), str(compare_end),
+                 compare_channel, compare_unit, compare_analysis),
+                lambda: _build_comparison17_table(
+                    products, sends, compare_start, compare_end,
+                    compare_channel, compare_unit, compare_analysis,
+                ),
+                max_entries=12,
+            )
+            st.markdown(
+                f'<div class="subsection-title">{_html.escape(compare_analysis)} · '
+                f'{_html.escape(compare_unit)} 전체 지표</div>',
+                unsafe_allow_html=True,
+            )
+            st.caption("총 17개 지표 · 객단가 오른쪽에 상품 구성 6개 항목 · 가로 스크롤 시 기간과 타겟 열 고정")
+            st.markdown(_comparison17_html(compare_view), unsafe_allow_html=True)
+            st.caption(
+                "상품 구성 6개 지표는 상품 원본 행 기준 개수·비중이며, "
+                "유사신규 / 신규(타겟)은 두 원본 구분값을 합산합니다. "
+                "최저가 미확보·300만원 이상·100만원 미만은 서로 중복될 수 있습니다. "
+                "주차는 월요일 시작 기준입니다."
+            )
+            # 기존 화면에 있던 심화 정보는 삭제하지 않고 요청할 때만 아래에 표시.
+            if st.checkbox("기존 상세 분석표 펼쳐보기", value=False, key="compare17_show_legacy"):
+                st.divider()
+                st.caption("기존 월·주차별 비교표와 타겟별 순위·상세 분석을 추가로 확인합니다.")
+                menu = "상품구성비교" if compare_analysis == "상품 편성 분석" else "타겟분석"
+    if menu == "성과비교분석":
+        # 기존 별도 화면의 중복 표는 기본 화면에 표시하지 않습니다.
+        menu = "성과비교분석_완료"
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 홈
@@ -20845,7 +21188,7 @@ elif menu == "실적요인분석":
         factor_promotion_mode,
     )
     factor_bundle = _menu_cache_get(
-        "performance_factor_analysis_v9",
+        "performance_factor_analysis_v10_target_new",
         factor_signature,
         lambda: _build_factor_analysis_bundle(
             products, sends, messages, promotions,
@@ -20977,7 +21320,7 @@ elif menu == "실적요인분석":
     }
     operation_card_columns = st.columns(3)
     for operation_column, operation_name in zip(
-        operation_card_columns, ["재편성", "유사신규", "신규"]
+        operation_card_columns, ["재편성", "유사신규 / 신규(타겟)", "신규"]
     ):
         current_row = current_operation_lookup.get(operation_name, empty_operation_row)
         compare_row = compare_operation_lookup.get(operation_name, empty_operation_row)
@@ -21112,9 +21455,11 @@ elif menu == "실적요인분석":
         current_mix_labels = _weekly_normalize_operation_labels(current_mix_products)
         if current_mix_labels is not None:
             current_mix_labels = current_mix_labels.reindex(current_mix_products.index).fillna("").astype(str)
+            rerun_mask = current_mix_labels.str.contains("재편성", na=False)
+            similar_mask = _operation_similar_target_mask(current_mix_labels) & ~rerun_mask
             for label, mask in [
-                ("유사신규 상품", current_mix_labels.str.contains("유사신규", na=False)),
-                ("신규 상품", current_mix_labels.str.contains("신규", na=False) & ~current_mix_labels.str.contains("유사신규", na=False)),
+                ("유사신규 / 신규(타겟) 상품", similar_mask),
+                ("신규 상품", current_mix_labels.str.contains("신규", na=False) & ~similar_mask & ~rerun_mask),
             ]:
                 with st.expander(f"▶ {label}", expanded=False):
                     item_rows = current_mix_products.loc[mask].copy()
@@ -21989,8 +22334,7 @@ elif menu == "타겟별베스트상품":
                     )
 
 elif menu == "상품구성비교":
-    st.caption("🔗 현재 브라우저 주소를 그대로 공유하면 상품 구성 비교 화면으로 바로 연결됩니다.")
-    st.markdown('<div class="section-title">상품 구성 비교</div>', unsafe_allow_html=True)
+    st.markdown('<div class="subsection-title">상품 편성 분석</div>', unsafe_allow_html=True)
     st.caption(
         "개수·비중은 선택한 조회 기간의 편성 상품 행 기준 · "
         "최저가 미확보는 발송일 최저가보다 멤버십 혜택가가 높은 상품 · "
@@ -22168,7 +22512,7 @@ elif menu == "상품구성비교":
     if not product_mix_data_version:
         product_mix_data_version = f"session:{id(products)}:{len(products)}:{id(sends)}:{len(sends)}"
     product_mix_bundle = _menu_cache_get(
-        "product_mix_comparison_monthly_metrics_v3",
+        "product_mix_comparison_monthly_metrics_v4_target_new",
         (
             str(product_mix_data_version), product_mix_selected_query, product_mix_send_type,
             _mix_applied_start.isoformat(), _mix_applied_end.isoformat(),
@@ -22671,8 +23015,7 @@ elif menu == "SEG분석":
                             )
 
 elif menu == "타겟분석":
-    st.caption("🔗 현재 브라우저 주소를 그대로 공유하면 타겟별 성과 화면으로 바로 연결됩니다.")
-    st.markdown('<div class="section-title">타겟별 성과</div>', unsafe_allow_html=True)
+    st.markdown('<div class="subsection-title">타겟 성과 분석</div>', unsafe_allow_html=True)
 
     target_date_range = st.date_input(
         "조회 기간",
@@ -22687,7 +23030,7 @@ elif menu == "타겟분석":
         target_end = sends["_date"].max().date()
 
     target_bundle = _menu_cache_get(
-        "target_menu_bundle_v4",
+        "target_menu_bundle_v5_mix_categories",
         (str(target_start), str(target_end)),
         lambda: _build_target_menu_bundle(products, sends, target_start, target_end),
         max_entries=10,
@@ -22706,7 +23049,7 @@ elif menu == "타겟분석":
             target_bundle["overview_view"],
             use_container_width=True,
             hide_index=True,
-            height=435,
+            height=650,
             column_config={
                 "지표": st.column_config.TextColumn("지표", width="medium"),
                 "전체": st.column_config.TextColumn("전체", width="medium"),
@@ -22725,7 +23068,7 @@ elif menu == "타겟분석":
 
         st.markdown('<div class="subsection-title">월별 타겟별 주요 성과</div>', unsafe_allow_html=True)
         target_monthly_view = _menu_cache_get(
-            "target_monthly_overview_v2",
+            "target_monthly_overview_v3_mix_categories",
             (str(target_start), str(target_end)),
             lambda: _build_target_monthly_overview_table(target_sends, target_products),
             max_entries=10,
@@ -22745,7 +23088,7 @@ elif menu == "타겟분석":
                         month_table,
                         use_container_width=True,
                         hide_index=True,
-                        height=435,
+                        height=650,
                         column_config={
                             "지표": st.column_config.TextColumn("지표", width="medium"),
                             "전체": st.column_config.TextColumn("전체", width="medium"),
@@ -22757,6 +23100,41 @@ elif menu == "타겟분석":
                         key=f"target_monthly_overview_{month_name}_{target_start}_{target_end}",
                     )
             st.caption("월별 지표는 선택 기간 내 해당 월의 실적만 집계하며, 비율·평균은 월별 합계값으로 다시 계산합니다.")
+
+        st.markdown('<div class="subsection-title">주차별 타겟별 주요 성과</div>', unsafe_allow_html=True)
+        target_weekly_view = _menu_cache_get(
+            "target_weekly_overview_v1_mix_categories",
+            (str(target_start), str(target_end)),
+            lambda: _build_target_weekly_overview_table(target_sends, target_products),
+            max_entries=10,
+        )
+        if target_weekly_view.empty:
+            st.info("선택 기간에 해당하는 주차별 발송 데이터가 없습니다.")
+        else:
+            target_week_names = target_weekly_view["주차"].drop_duplicates().tolist()
+            selected_target_week = st.selectbox(
+                "조회 주차", target_week_names, index=len(target_week_names) - 1,
+                key="target_weekly_overview_select",
+            )
+            target_week_table = target_weekly_view.loc[
+                target_weekly_view["주차"].eq(selected_target_week)
+            ].drop(columns="주차").reset_index(drop=True)
+            st.dataframe(
+                target_week_table,
+                use_container_width=True,
+                hide_index=True,
+                height=650,
+                column_config={
+                    "지표": st.column_config.TextColumn("지표", width="medium"),
+                    "전체": st.column_config.TextColumn("전체", width="medium"),
+                    "3040 남성": st.column_config.TextColumn("3040 남성", width="medium"),
+                    "5060 남성": st.column_config.TextColumn("5060 남성", width="medium"),
+                    "3040 여성": st.column_config.TextColumn("3040 여성", width="medium"),
+                    "5060 여성": st.column_config.TextColumn("5060 여성", width="medium"),
+                },
+                key=f"target_weekly_overview_{selected_target_week}_{target_start}_{target_end}",
+            )
+        st.caption("상품 구성 6개 지표는 각 타겟에서 발송한 상품 행 기준 개수·비중입니다. 최저가·300만원 이상·100만원 미만 조건은 서로 중복될 수 있습니다.")
 
         st.markdown('<div class="subsection-title">타겟별 판매금액 상위·하위 10개 상품</div>', unsafe_allow_html=True)
         st.caption("선택 기간의 발송 상품별 판매금액 기준 · 0원 판매 상품 제외 · 동일 상품도 발송일이 다르면 각각 집계")
