@@ -11897,36 +11897,34 @@ def render_monthly_send_carousel(
         )
 
     with message_col:
-        st.markdown("**RCS 문구**" if send_type == "RCS" else "**MMS 문구**")
-        message_text = str(item["message_text"] or "").lstrip()
-        if send_type == "RCS":
-            # 문구 시트에는 MMS 문구만 있는 경우가 있습니다. RCS 원문은
-            # RCS 발송 RAW에 명시된 필드에서만 사용해 서로 잘못 연결하지 않습니다.
-            message_text = ""
-            for _col in ["RCS문구", "RCS 문구", "RCS본문", "RCS 본문", "메시지본문", "본문", "발송문구", "문구", "MMS문구", "MMS 문구"]:
-                _value = item["send_row"].get(_col, "")
-                if pd.notna(_value) and str(_value).strip():
-                    message_text = str(_value).strip()
-                    break
-            if not message_text and messages_df is not None and not messages_df.empty:
-                # 문구 RAW가 실제 RCS 소재명과 일치할 때만 문구를 연결합니다.
-                # 시간만 같다는 이유로 다른 MMS 문구를 가져오지 않습니다.
-                _asset_material = str(item.get("material", "") or "").strip()
-                _asset_date = date_text
-                if _asset_material and {"_msg_material", "_msg_date", "_msg_time", "MMS문구"}.issubset(messages_df.columns):
-                    _matched_msg = messages_df[
-                        messages_df["_msg_date"].astype(str).eq(_asset_date)
-                        & messages_df["_msg_time"].map(_v4482_time_key).eq(item.get("time", ""))
-                        & messages_df["_msg_material"].fillna("").astype(str).str.strip().eq(_asset_material)
-                    ]
-                    for _value in _matched_msg["MMS문구"].tolist():
-                        _text = clean_mms_message(_value)
-                        if _text:
-                            message_text = _text
-        if message_text:
-            message_body = _html.escape(message_text).replace("\n", "<br>")
+        # 월간실적도 일일/주간실적과 동일한 문구 시트의 날짜·시간대·캠페인
+        # 매칭을 사용합니다. 같은 시각에 MMS+RCS가 함께 발송된 경우에도
+        # 왼쪽 이미지 화살표의 순서에 맞춰 MMS / RCS 카드 1~3을 전환합니다.
+        message_bundle = extract_daily_send_message_bundle(
+            messages_df, pd.DataFrame(), pd.DataFrame(item["send_rows"]),
+            item["date"], item["time"], item["material"],
+        )
+        message_pages = daily_send_message_pages(message_bundle)
+        message_title = "MMS 문구"
+        if message_pages:
+            message_index = daily_message_index_for_image(
+                message_bundle, image_index, len(image_paths),
+            )
+            message_title, message_text = message_pages[message_index]
         else:
-            message_body = "연결된 RCS 문구가 없습니다." if send_type == "RCS" else "연결된 MMS 문구가 없습니다."
+            # 구형 문구 원본이 없을 때만 기존 MMS 추출 결과를 사용합니다.
+            message_text = str(item["message_text"] or "").lstrip()
+            if send_type == "RCS":
+                message_text = ""
+        st.markdown(f"**{message_title}**")
+        if message_text:
+            # 문구 시트가 셀 안 줄바꿈 대신 <br>을 포함해도 줄바꿈으로 보여줍니다.
+            message_body = _html.escape(re.sub(r"<br\s*/?>", "\n", message_text, flags=re.I)).replace("\n", "<br>")
+        else:
+            message_body = _html.escape(
+                str(message_bundle.get("_diagnostic", "") or "").strip()
+                or "연결된 MMS/RCS 문구가 없습니다."
+            )
         st.markdown(
             '<div class="asset-card asset-message-card weekly-message-card" '
             'style="min-height:390px; max-height:390px; overflow-y:auto;">'
