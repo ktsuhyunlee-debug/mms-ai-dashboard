@@ -3416,7 +3416,7 @@ def generate_insight_report(row: pd.Series, history: pd.DataFrame, issue: dict |
     if season_ctx:
         add(86 if summary["운영횟수"] == 0 else 78, "시즌성",
             f"{season_ctx['context']} 상품이나 금번 {compact_money(amount)}으로 시즌 수요가 실제 구매로 충분히 연결되지 않은 흐름 확인" if amount < 1_000_000 else f"{season_ctx['context']} 상품으로 시즌 수요 활용 가능성 확인",
-            f"{pd.to_datetime(current_date).month if pd.notna(current_date) else '-'}월 마케팅 캘린더 및 상품 속성 기준", "보통")
+            f"{pd.to_datetime(current_date).month:02d}월 마케팅 캘린더 및 상품 속성 기준" if pd.notna(current_date) else "월 미확인 · 마케팅 캘린더 및 상품 속성 기준", "보통")
 
     # 다음 운영 제안: 분석 결과를 실제 편성 액션으로 연결합니다.
     current_promo_name = promotion_label(row)
@@ -3726,6 +3726,12 @@ def format_home_table_with_summary(df: pd.DataFrame, mode: str) -> pd.DataFrame:
     # 화면 표시용 데이터프레임 전체를 object 형식으로 변환합니다.
     view = view.astype("object")
 
+    # 숫자 월의 표기만 두 자리로 통일합니다. 내부 집계값은 정수 그대로입니다.
+    if "월" in view.columns:
+        view["월"] = view["월"].map(
+            lambda value: f"{int(float(value)):02d}" if pd.notna(value) and str(value).strip() not in {"", "-"} and 1 <= float(value) <= 12 else "-"
+        )
+
     change_mask = view[label_name].astype(str).eq("증감")
 
     # 일반행/총합계 포맷
@@ -3753,7 +3759,7 @@ def format_home_table_with_summary(df: pd.DataFrame, mode: str) -> pd.DataFrame:
             view.loc[change_mask, "발송대비매출(SPM)"].map(change_label)
         )
 
-    return view
+    return view.rename(columns={"발송당매출(발송횟수)": "1회 주문금액"})
 
 
 def merge_lowest_price(product_df: pd.DataFrame, lowest_df: pd.DataFrame | None = None) -> pd.DataFrame:
@@ -4789,7 +4795,7 @@ def weekly_display_format(df: pd.DataFrame) -> pd.DataFrame:
         if c in out.columns:
             out[c] = out[c].map(format_number_value)
 
-    return out
+    return out.rename(columns={"발송당매출(발송횟수)": "1회 주문금액"})
 
 
 def category_summary_table(
@@ -6503,35 +6509,35 @@ def _marketing_calendar_reason(group_name: str, ref_date=None) -> str:
 
     reasons = {
         1: {
-            "default": "신년·설 준비 수요가 확대되는 1월",
-            "건강": "신년 건강관리와 설 선물 수요가 함께 확대되는 1월",
+            "default": "신년·설 준비 수요가 확대되는 01월",
+            "건강": "신년 건강관리와 설 선물 수요가 함께 확대되는 01월",
         },
-        2: {"default": "설 이후 신학기·봄 준비 수요가 시작되는 2월"},
-        3: {"default": "신학기·입학·이사와 봄맞이 수요가 집중되는 3월"},
-        4: {"default": "환절기·봄나들이·야외활동 수요가 확대되는 4월"},
-        5: {"default": "가정의달 선물·나들이 수요가 집중되는 5월"},
+        2: {"default": "설 이후 신학기·봄 준비 수요가 시작되는 02월"},
+        3: {"default": "신학기·입학·이사와 봄맞이 수요가 집중되는 03월"},
+        4: {"default": "환절기·봄나들이·야외활동 수요가 확대되는 04월"},
+        5: {"default": "가정의달 선물·나들이 수요가 집중되는 05월"},
         6: {
-            "default": "초여름·장마 준비와 휴가 사전 수요가 시작되는 6월",
-            "우양산": "장마 시작과 자외선 차단 수요가 함께 커지는 6월",
-            "냉방가전": "기온 상승으로 냉방가전 수요가 본격화되는 6월",
+            "default": "초여름·장마 준비와 휴가 사전 수요가 시작되는 06월",
+            "우양산": "장마 시작과 자외선 차단 수요가 함께 커지는 06월",
+            "냉방가전": "기온 상승으로 냉방가전 수요가 본격화되는 06월",
         },
         7: {
-            "default": "장마·폭염·여름휴가 수요가 동시에 집중되는 7월",
-            "우양산": "장마·폭염이 겹쳐 우천 대응과 자외선 차단 수요가 동시에 커지는 7월",
-            "냉방가전": "폭염·열대야로 냉방가전 수요가 집중되는 7월",
-            "캐리어·여행용품": "본격적인 여름휴가·여행 수요가 확대되는 7월",
-            "선케어": "휴가·야외활동과 강한 자외선으로 선케어 수요가 집중되는 7월",
-            "냉감·기능성 의류": "폭염과 야외활동 증가로 냉감·흡습속건 의류 수요가 커지는 7월",
-            "보양식·간편식": "초복·중복 등 보양식 수요가 집중되는 7월",
+            "default": "장마·폭염·여름휴가 수요가 동시에 집중되는 07월",
+            "우양산": "장마·폭염이 겹쳐 우천 대응과 자외선 차단 수요가 동시에 커지는 07월",
+            "냉방가전": "폭염·열대야로 냉방가전 수요가 집중되는 07월",
+            "캐리어·여행용품": "본격적인 여름휴가·여행 수요가 확대되는 07월",
+            "선케어": "휴가·야외활동과 강한 자외선으로 선케어 수요가 집중되는 07월",
+            "냉감·기능성 의류": "폭염과 야외활동 증가로 냉감·흡습속건 의류 수요가 커지는 07월",
+            "보양식·간편식": "초복·중복 등 보양식 수요가 집중되는 07월",
         },
-        8: {"default": "폭염·휴가 후반과 개학 준비 수요가 이어지는 8월"},
-        9: {"default": "추석 선물·귀성 및 환절기 수요가 확대되는 9월"},
+        8: {"default": "폭염·휴가 후반과 개학 준비 수요가 이어지는 08월"},
+        9: {"default": "추석 선물·귀성 및 환절기 수요가 확대되는 09월"},
         10: {"default": "가을 나들이·환절기·겨울 준비 수요가 시작되는 10월"},
         11: {"default": "겨울 준비·김장·연말 쇼핑 수요가 확대되는 11월"},
         12: {"default": "한파·크리스마스·연말 선물 수요가 집중되는 12월"},
     }
     month_map = reasons.get(month, {})
-    return month_map.get(group_name) or month_map.get("default") or f"{month}월 시즌 수요가 형성되는 시기"
+    return month_map.get(group_name) or month_map.get("default") or f"{month:02d}월 시즌 수요가 형성되는 시기"
 
 
 def _season_single_or_repeat_sentence(x: dict) -> str:
@@ -7826,8 +7832,15 @@ def _weekly_operation_masks(labels: pd.Series):
     return new, rerun
 
 
+def _operation_similar_target_mask(labels: pd.Series) -> pd.Series:
+    """유사신규와 새 원본 구분값 '신규(타겟)'을 같은 편성 항목으로 집계합니다."""
+    return labels.fillna("").astype(str).str.contains(
+        r"유사신규|신규\s*[（(]\s*타겟\s*[）)]", regex=True, na=False
+    )
+
+
 def _weekly_operation_mix(df: pd.DataFrame) -> dict:
-    """주간 전체 편성건수 기준 재편성/유사신규/신규 구성비."""
+    """주간·월간 전체 편성건수 기준 재편성/유사신규·신규(타겟)/신규 구성비."""
     total = int(len(df)) if df is not None else 0
     result = {
         "total": total,
@@ -7846,12 +7859,8 @@ def _weekly_operation_mix(df: pd.DataFrame) -> dict:
 
     labels = labels.reindex(df.index).fillna("").astype(str).str.strip()
     rerun_mask = labels.str.contains("재편성", na=False)
-    similar_mask = labels.str.contains("유사신규", na=False) & ~rerun_mask
-    new_mask = (
-        labels.str.contains("신규", na=False)
-        & ~labels.str.contains("유사신규", na=False)
-        & ~rerun_mask
-    )
+    similar_mask = _operation_similar_target_mask(labels) & ~rerun_mask
+    new_mask = labels.str.contains("신규", na=False) & ~similar_mask & ~rerun_mask
 
     masks = {
         "재편성": rerun_mask,
@@ -8030,7 +8039,7 @@ def validate_weekly_output_quality(report: str) -> list[str]:
         "비문 유지했고했습니다": r"유지했고했습니다",
         "비문 확인검토": r"확인\s*검토",
         "상품 타겟 적합도": r"상품\s+타겟\s+적합도",
-        "비시즌 여름추천": r"(?:3월|4월|5월|9월|10월|11월|12월|1월|2월).*(?:여름|폭염|장마|냉방|우양산|보양식)",
+        "비시즌 여름추천": r"(?:0?[1-5]월|0?9월|10월|11월|12월).*(?:여름|폭염|장마|냉방|우양산|보양식)",
         "요약 방향 모순": r"편성건수\s+\d+건\(\+[^)]*\).*발송횟수·편성건수 감소",
         "잘못된 타겟 결측": r"(?:상품 운영|타겟 적합도).*\bnan\b",
     }
@@ -9241,7 +9250,7 @@ def build_weekly_analysis(week, year, pw, sw, products_all, sends_all) -> str:
 
     def _seasonal_discovery_title(kind: str) -> str:
         m = _weekly_context_month()
-        prefix = f"{m}월" if m else "시즌"
+        prefix = f"{m:02d}월" if m else "시즌"
         if kind == "cooling":
             return f"{prefix} 냉방가전 신규·유사신규 발굴"
         if kind == "umbrella":
@@ -13004,7 +13013,7 @@ def _build_target_monthly_overview_table(
         )
         # 기존 전체 기간 성과표와 계산식을 일치시킵니다.
         monthly, _ = _build_target_overview_table(month_sends, month_products)
-        monthly.insert(0, "월", f"{month.year}년 {month.month}월")
+        monthly.insert(0, "월", f"{month.year}년 {month.month:02d}월")
         monthly_views.append(monthly)
 
     return pd.concat(monthly_views, ignore_index=True)[columns] if monthly_views else pd.DataFrame(columns=columns)
@@ -13015,7 +13024,7 @@ def _target_analysis_raw_fast(data: pd.DataFrame, group_keys: list[str]) -> pd.D
     view = view.rename(columns={
         "CTR(uniq)": "CTR",
         "CVR(클릭>구매)": "CVR",
-        "발송당매출(발송횟수)": "발송당매출",
+        "발송당매출(발송횟수)": "1회 주문금액",
     })
     if "SEG" in view.columns:
         view["SEG"] = view["SEG"].map(clean_identifier_value)
@@ -13032,10 +13041,10 @@ def _format_target_view_fast(view: pd.DataFrame, group_keys: list[str]) -> pd.Da
     out = view.copy()
     column_order = ["순위"] + group_keys + [
         "발송횟수", "발송건수", "클릭수", "주문건수", "주문금액",
-        "CTR", "CVR", "SPM", "객단가", "발송당매출",
+        "CTR", "CVR", "SPM", "객단가", "1회 주문금액",
     ]
     out = out[[c for c in column_order if c in out.columns]].copy()
-    for col in ["발송횟수", "발송건수", "클릭수", "주문건수", "주문금액", "객단가", "발송당매출"]:
+    for col in ["발송횟수", "발송건수", "클릭수", "주문건수", "주문금액", "객단가", "1회 주문금액"]:
         if col in out.columns:
             out[col] = out[col].map(fmt_num)
     for col in ["CTR", "CVR"]:
@@ -13327,7 +13336,7 @@ def _build_target_best_integrated_views(
     # 상품 기준 표: 선택 기간·타겟의 동일 알파코드/쇼라코드를 1개 상품으로 합산합니다.
     display_cols = [
         "발송횟수", "알파코드", "쇼라코드", "상품명", "멤버십혜택가",
-        "주문건수", "주문수량", "주문금액", "1회당 주문금액", "정상가", "할인율",
+        "주문건수", "주문수량", "주문금액", "1회 주문금액", "정상가", "할인율",
     ]
     result = {
         key: pd.DataFrame(columns=display_cols)
@@ -13439,7 +13448,7 @@ def _build_target_best_integrated_views(
                 "주문건수": format_integer_price(order_count),
                 "주문수량": format_integer_price(order_quantity),
                 "주문금액": format_integer_price(order_amount),
-                "1회당 주문금액": format_integer_price(average_amount),
+                "1회 주문금액": format_integer_price(average_amount),
                 "_order_amount_sort": order_amount,
             })
 
@@ -13705,7 +13714,7 @@ def _build_product_mix_comparison(
         year_text, month_text = month.split("-")
         metrics["구간"] = month
         metrics["표시명"] = (
-            f"{year_text[2:]}년 {int(month_text)}월" if multiple_years else f"{int(month_text)}월"
+            f"{year_text[2:]}년 {int(month_text):02d}월" if multiple_years else f"{int(month_text):02d}월"
         )
         monthly_rows.append(metrics)
 
@@ -13975,7 +13984,7 @@ def _factor_period_catalog(products: pd.DataFrame, unit: str) -> list[dict]:
             end = start + pd.offsets.MonthEnd(1)
             result.append({
                 "key": f"M|{month}",
-                "label": f"{start.year}년 {start.month}월",
+                "label": f"{start.year}년 {start.month:02d}월",
                 "start": start.normalize(),
                 "end": pd.Timestamp(end).normalize(),
                 "year": int(start.year),
@@ -16654,8 +16663,10 @@ def _monthly_mms_share_stats_range(
         result["available"] = True
     return result
 
-def _monthly_operation_performance(product_rows: pd.DataFrame) -> pd.DataFrame:
-    """재편성·유사신규·신규별 구성과 고·저성과 상품 비중을 생성합니다."""
+def _monthly_operation_performance(
+    product_rows: pd.DataFrame, include_target_new: bool = False,
+) -> pd.DataFrame:
+    """월간실적에서 유사신규와 신규(타겟)을 합산해 상품 구성 성과를 생성합니다."""
     columns = [
         "구분", "전체", "전체 비중", "300만원 이상", "300만원 이상 비중",
         "100만원 미만", "100만원 미만 비중", "주문금액", "평균금액",
@@ -16667,17 +16678,20 @@ def _monthly_operation_performance(product_rows: pd.DataFrame) -> pd.DataFrame:
         labels = pd.Series("미분류", index=product_rows.index)
     labels = labels.reindex(product_rows.index).fillna("").astype(str)
     normalized = pd.Series("미분류", index=product_rows.index, dtype="object")
-    normalized.loc[labels.str.contains("재편성", na=False)] = "재편성"
-    normalized.loc[labels.str.contains("유사신규", na=False) & ~labels.str.contains("재편성", na=False)] = "유사신규"
-    normalized.loc[
-        labels.str.contains("신규", na=False)
-        & ~labels.str.contains("유사신규", na=False)
-        & ~labels.str.contains("재편성", na=False)
-    ] = "신규"
+    rerun_mask = labels.str.contains("재편성", na=False)
+    # 실적 요인 분석 등 기존 호출에는 영향을 주지 않고 월간실적에서만 확장합니다.
+    similar_mask = (
+        _operation_similar_target_mask(labels)
+        if include_target_new else labels.str.contains("유사신규", na=False)
+    ) & ~rerun_mask
+    similar_label = "유사신규 / 신규(타겟)" if include_target_new else "유사신규"
+    normalized.loc[rerun_mask] = "재편성"
+    normalized.loc[similar_mask] = similar_label
+    normalized.loc[labels.str.contains("신규", na=False) & ~similar_mask & ~rerun_mask] = "신규"
     amounts = pd.to_numeric(product_rows.get("주문금액", 0), errors="coerce").fillna(0)
     total = int(len(product_rows))
     rows = []
-    for name in ["재편성", "유사신규", "신규"]:
+    for name in ["재편성", similar_label, "신규"]:
         mask = normalized.eq(name)
         count = int(mask.sum())
         high = int((mask & amounts.ge(3_000_000)).sum())
@@ -16714,7 +16728,8 @@ def _monthly_top_products(product_rows: pd.DataFrame, top_n: int | None = 10) ->
     work["구분"] = labels.reindex(work.index).fillna("") if labels is not None else ""
     work["구분"] = work["구분"].map(
         lambda value: "재편성" if "재편성" in str(value)
-        else ("유사신규" if "유사신규" in str(value) else ("신규" if "신규" in str(value) else "미분류"))
+        else ("유사신규 / 신규(타겟)" if bool(_operation_similar_target_mask(pd.Series([value])).iloc[0])
+              else ("신규" if "신규" in str(value) else "미분류"))
     )
 
     for col in ["알파코드", "쇼라코드"]:
@@ -17262,7 +17277,7 @@ def _build_monthly_performance_bundle(
         "previous_targets": _monthly_target_metrics(prev_sends),
         "mms": _monthly_mms_share_stats(send_rows, overall_df, year, month),
         "previous_mms": _monthly_mms_share_stats(prev_sends, overall_df, prev_year, prev_month),
-        "operation": _monthly_operation_performance(product_rows),
+        "operation": _monthly_operation_performance(product_rows, include_target_new=True),
         "categories": _monthly_small_categories(product_rows),
         "top_products": _monthly_top_products(product_rows),
         "trend": trend,
@@ -17308,7 +17323,7 @@ def _build_monthly_performance_bundle_range(
         "previous_targets": _monthly_target_metrics(prev_sends),
         "mms": _monthly_mms_share_stats_range(send_rows, overall_df, start_ts, end_ts),
         "previous_mms": _monthly_mms_share_stats_range(prev_sends, overall_df, prev_start, prev_end),
-        "operation": _monthly_operation_performance(product_rows),
+        "operation": _monthly_operation_performance(product_rows, include_target_new=True),
         "categories": _monthly_small_categories(product_rows),
         "top_products": _monthly_top_products(product_rows),
         "trend": trend,
@@ -17883,7 +17898,7 @@ if menu == "홈":
     if applied_is_custom:
         applied_parts = [str(applied.get("mode", "전체"))]
         if applied.get("send_type", "전체") != "전체":
-            applied_parts.append(f"발송유형 {applied.get('send_type')}")
+            applied_parts.append(f"발송 유형 {applied.get('send_type')}")
         if applied.get("mode") in {"포함구간", "포함 + 제외"}:
             applied_parts.append(f"포함 {len(applied.get('include_ranges', []))}개")
         if applied.get("mode") in {"제외구간", "포함 + 제외"}:
@@ -17922,7 +17937,7 @@ if menu == "홈":
             key="home_analysis_send_type",
         )
 
-    st.markdown("**📅 기본 기간**")
+    st.markdown("**📅 조회 기간**")
     base_col1, base_sep, base_col2, apply_col, reset_col = st.columns(
         [1.35, 0.09, 1.35, 0.64, 0.64], gap="small", vertical_alignment="bottom",
     )
@@ -18151,7 +18166,7 @@ if menu == "홈":
     # 월간 기간 필터
     c1, c2, c3 = st.columns([1.2, 1.2, 1.2])
     with c1:
-        month_option = st.selectbox("월간 조회 기간", ["전체", "최근 3개월", "최근 6개월", "최근 12개월", "직접 선택"])
+        month_option = st.selectbox("조회 기간", ["전체", "최근 3개월", "최근 6개월", "최근 12개월", "직접 선택"])
     month_labels = monthly_all["_label"].astype(str).tolist() if not monthly_all.empty else []
     start_month = end_month = None
     if month_option == "직접 선택" and month_labels:
@@ -18277,7 +18292,7 @@ if menu == "홈":
                 _home_total_delta(current_totals["발송건수"], previous_totals.get("발송건수")),
             ),
             (
-                "발송당매출",
+                "1회 주문금액",
                 f"{fmt_num(current_totals['발송당매출'])}원",
                 _home_total_delta(current_totals["발송당매출"], previous_totals.get("발송당매출")),
             ),
@@ -18902,7 +18917,7 @@ elif menu == "주간실적":
     _weekly_period_key = f"weekly_period_v2_{selected_year}_{week}"
 
     _weekly_period_value = st.date_input(
-        "기간 설정",
+        "조회 기간",
         value=(_weekly_default_start.date(), _weekly_default_end.date()),
         min_value=_weekly_min_date.date(),
         max_value=_weekly_max_date.date(),
@@ -19332,7 +19347,7 @@ elif menu == "주간실적":
                         <div class="weekly-mix-meta {weekly_delta_class(_rerun_delta)}">{_rerun_delta}</div>
                     </div>
                     <div class="weekly-mix-item">
-                        <div class="weekly-mix-name">유사신규</div>
+                        <div class="weekly-mix-name">유사신규 / 신규(타겟)</div>
                         <div class="weekly-mix-value">{_mix["유사신규"]["share"]*100:.1f}%</div>
                         <div class="weekly-mix-meta">{_mix["유사신규"]["count"]:,}건</div>
                         <div class="weekly-mix-meta {weekly_delta_class(_similar_delta)}">{_similar_delta}</div>
@@ -19796,7 +19811,7 @@ elif menu == "월간실적":
             "월 선택",
             _available_months,
             index=_available_months.index(_monthly_query_month) if _monthly_query_month in _available_months else 0,
-            format_func=lambda value: f"{int(value)}월",
+            format_func=lambda value: f"{int(value):02d}월",
             key="monthly_selected_month",
         )
     with _month_filter_type:
@@ -19832,7 +19847,7 @@ elif menu == "월간실적":
     )
 
     _monthly_period_value = st.date_input(
-        "기간 설정",
+        "조회 기간",
         value=(_monthly_default_start.date(), _monthly_default_end.date()),
         min_value=_monthly_min_date.date(),
         max_value=_monthly_max_date.date(),
@@ -19881,7 +19896,7 @@ elif menu == "월간실적":
     _monthly_products_source = _monthly_filter_send_type(products, monthly_send_type, sends)
     _monthly_sends_source = _monthly_filter_send_type(sends, monthly_send_type)
     monthly_bundle = _menu_cache_get(
-        "monthly_performance_bundle_v9_hover",
+        "monthly_performance_bundle_v10_target_new_classification",
         (
             int(monthly_year), int(monthly_month), monthly_send_type,
             _monthly_period_start.strftime("%Y-%m-%d"),
@@ -20094,7 +20109,7 @@ elif menu == "월간실적":
                             <div class="weekly-mix-meta {weekly_delta_class(rerun_delta)}">{_monthly_compare_label} {rerun_delta}</div>
                         </div>
                         <div class="weekly-mix-item">
-                            <div class="weekly-mix-name">유사신규</div>
+                            <div class="weekly-mix-name">유사신규 / 신규(타겟)</div>
                             <div class="weekly-mix-value">{monthly_mix["유사신규"]["share"]*100:.1f}%</div>
                             <div class="weekly-mix-meta">{monthly_mix["유사신규"]["count"]:,}건</div>
                             <div class="weekly-mix-meta {weekly_delta_class(similar_delta)}">{_monthly_compare_label} {similar_delta}</div>
@@ -20193,7 +20208,7 @@ elif menu == "월간실적":
                   <div class="monthly-op-main">{int(row["전체"]):,}건 <span style="font-size:15px;color:#64748b;">{row["전체 비중"]*100:.1f}%</span></div>
                   <div class="monthly-op-row"><span>300만원 이상</span><b>{int(row["300만원 이상"]):,}건 · {row["300만원 이상 비중"]*100:.1f}%</b></div>
                   <div class="monthly-op-row"><span>100만원 미만</span><b>{int(row["100만원 미만"]):,}건 · {row["100만원 미만 비중"]*100:.1f}%</b></div>
-                  <div class="monthly-op-row"><span>평균 주문금액</span><b>{_monthly_money_display(row["평균금액"])}</b></div>
+                  <div class="monthly-op-row"><span>상품당 주문금액</span><b>{_monthly_money_display(row["평균금액"])}</b></div>
                 </div>
                 ''',
                 unsafe_allow_html=True,
@@ -20207,7 +20222,7 @@ elif menu == "월간실적":
     for _money_col in ["주문금액", "평균금액"]:
         _operation_view[_money_col] = _operation_view[_money_col].map(lambda value: f"{float(value):,.0f}원")
     selectable_dataframe(
-        clean_identifier_columns(_operation_view),
+        clean_identifier_columns(_operation_view.rename(columns={"평균금액": "상품당 주문금액"})),
         key=f"monthly_operation_{monthly_year}_{monthly_month}_{_monthly_period_token}",
         use_container_width=True, hide_index=True,
     )
@@ -20241,7 +20256,7 @@ elif menu == "월간실적":
                     "<br>상품수&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;%{customdata[0]:,.0f}건"
                     "<br>상품 비중&nbsp;&nbsp;&nbsp;&nbsp;%{customdata[1]:.1f}%"
                     "<br>주문 비중&nbsp;&nbsp;&nbsp;&nbsp;%{customdata[2]:.1f}%"
-                    "<br>평균 주문금액&nbsp;%{customdata[3]:,.0f}원<extra></extra>"
+                    "<br>상품당 주문금액&nbsp;%{customdata[3]:,.0f}원<extra></extra>"
                 ),
             ))
             category_chart.update_layout(
@@ -20260,7 +20275,7 @@ elif menu == "월간실적":
             for _money_col in ["주문금액", "평균금액"]:
                 category_view[_money_col] = category_view[_money_col].map(lambda value: f"{float(value):,.0f}원")
             selectable_dataframe(
-                clean_identifier_columns(category_view),
+                clean_identifier_columns(category_view.rename(columns={"평균금액": "상품당 주문금액"})),
                 key=f"monthly_category_{monthly_year}_{monthly_month}_{_monthly_period_token}",
                 use_container_width=True, hide_index=True, height=430,
             )
@@ -20298,6 +20313,7 @@ elif menu == "월간실적":
             _top_view["발송횟수"] = _top_view["발송횟수"].map(lambda value: f"{int(value):,}회")
             for _money_col in ["주문금액", "평균금액"]:
                 _top_view[_money_col] = _top_view[_money_col].map(lambda value: f"{float(value):,.0f}원")
+            _top_view = _top_view.rename(columns={"평균금액": "1회 주문금액"})
             selectable_dataframe(
                 _top_view,
                 key=(
@@ -20410,7 +20426,7 @@ elif menu == "쿠폰사용현황":
     coupon_filter_cols = st.columns([2.1, 1, 1, 1, 1, 1.6])
     with coupon_filter_cols[0]:
         coupon_date_range = st.date_input(
-            "조회기간", value=(coupon_min_date, coupon_max_date),
+            "조회 기간", value=(coupon_min_date, coupon_max_date),
             min_value=coupon_min_date, max_value=coupon_max_date,
             format="YYYY-MM-DD", key="coupon_date_range",
         )
@@ -20422,8 +20438,9 @@ elif menu == "쿠폰사용현황":
         return sorted({value for value in values if value})
 
     with coupon_filter_cols[1]:
-        coupon_channels = st.multiselect(
-            "발송 유형", ["MMS", "RCS"], placeholder="전체", key="coupon_channel_filter",
+        coupon_channel = st.selectbox(
+            "발송 유형", ["전체", "MMS", "RCS"], index=0,
+            key="coupon_channel_filter_v2",
         )
     with coupon_filter_cols[2]:
         coupon_genders = st.multiselect(
@@ -20457,8 +20474,8 @@ elif menu == "쿠폰사용현황":
         pd.to_datetime(coupon_rows["_date"], errors="coerce").dt.normalize()
         .between(coupon_start_ts, coupon_end_ts)
     ].copy()
-    if coupon_channels:
-        coupon_work = coupon_work[coupon_work["발송 유형"].isin(coupon_channels)].copy()
+    if coupon_channel != "전체":
+        coupon_work = coupon_work[coupon_work["발송 유형"].eq(coupon_channel)].copy()
     for column, selected_values in [
         ("성별", coupon_genders), ("연령", coupon_ages), ("SEG", coupon_segs),
     ]:
@@ -20616,7 +20633,7 @@ elif menu == "쿠폰사용현황":
     st.markdown('<div class="subsection-title">상품별 상세</div>', unsafe_allow_html=True)
     period_options = ["선택 기간 전체"] + coupon_period_data["기간"].tolist()
     coupon_detail_period = st.selectbox(
-        "상품 상세 기간", period_options, index=0, key=f"coupon_product_period_{coupon_period}",
+        "조회 기간", period_options, index=0, key=f"coupon_product_period_{coupon_period}",
     )
     if coupon_detail_period == "선택 기간 전체":
         coupon_detail_work = coupon_work.copy()
@@ -20968,7 +20985,7 @@ elif menu == "실적요인분석":
             ("전체 구성", _factor_mix_count_text(compare_row, "전체", "전체 비중"), _factor_mix_count_text(current_row, "전체", "전체 비중")),
             ("300만원 이상", _factor_mix_count_text(compare_row, "300만원 이상", "300만원 이상 비중"), _factor_mix_count_text(current_row, "300만원 이상", "300만원 이상 비중")),
             ("100만원 미만", _factor_mix_count_text(compare_row, "100만원 미만", "100만원 미만 비중"), _factor_mix_count_text(current_row, "100만원 미만", "100만원 미만 비중")),
-            ("평균 주문금액", _factor_mix_money_text(compare_row.get("평균금액", 0)), _factor_mix_money_text(current_row.get("평균금액", 0))),
+            ("상품당 주문금액", _factor_mix_money_text(compare_row.get("평균금액", 0)), _factor_mix_money_text(current_row.get("평균금액", 0))),
         ]
         card_cells = [
             '<div class="factor-mix-head">성과구간</div>',
@@ -21205,7 +21222,7 @@ elif menu == "상품구분":
     st.caption("🔗 현재 브라우저 주소를 그대로 공유하면 상품별 성과 화면으로 바로 연결됩니다.")
 
     st.markdown('<div class="subsection-title">상품 등급 기준</div>', unsafe_allow_html=True)
-    st.caption("평균 주문금액 기준")
+    st.caption("상품별 주문금액 기준")
     grade_rule_df = pd.DataFrame({
         "주문금액": [
             "100만원 미만",
@@ -21221,7 +21238,7 @@ elif menu == "상품구분":
     filter_col1, filter_col2 = st.columns([1.5, 1])
     with filter_col1:
         date_range = st.date_input(
-            "기간 선택",
+            "조회 기간",
             [products["_date"].min().date(), products["_date"].max().date()],
             key="product_group_date_range",
         )
@@ -21450,7 +21467,7 @@ elif menu == "타겟별베스트상품":
                 item.setdefault("reason_detail", "")
                 item.setdefault("reason", "")
 
-        st.markdown('<div class="subsection-title">조회기간</div>', unsafe_allow_html=True)
+        st.markdown('<div class="subsection-title">조회 기간</div>', unsafe_allow_html=True)
         target_best_notice = st.session_state.pop("target_best_analysis_notice", None)
         if target_best_notice:
             st.success(target_best_notice)
@@ -21464,7 +21481,7 @@ elif menu == "타겟별베스트상품":
         if target_best_is_custom:
             target_best_parts = [str(target_best_applied.get("mode", "전체"))]
             target_best_parts.append(
-                f"발송유형 {target_best_applied.get('send_type', '전체')}"
+                f"발송 유형 {target_best_applied.get('send_type', '전체')}"
             )
             target_best_parts.append(
                 f"{pd.Timestamp(target_best_applied['base_start']):%Y-%m-%d}"
@@ -21517,7 +21534,7 @@ elif menu == "타겟별베스트상품":
             )
             target_best_integrated = target_best_basis == "상품 기준"
 
-        st.markdown("**📅 기본 기간**")
+        st.markdown("**📅 조회 기간**")
         target_start_col, target_sep_col, target_end_col = st.columns([1, 0.08, 1])
         with target_start_col:
             target_best_draft["base_start"] = st.date_input(
@@ -21839,7 +21856,7 @@ elif menu == "타겟별베스트상품":
         )
         # 1~12월 다중선택: 선택이 없으면 전체 월, 복수 선택 시 해당 월을 합산합니다.
         st.markdown("**🗓️ 월 선택**")
-        target_best_month_options = [f"{month}월" for month in range(1, 13)]
+        target_best_month_options = [f"{month:02d}월" for month in range(1, 13)]
         if hasattr(st, "pills"):
             target_best_selected_month_labels = st.pills(
                 "월 선택",
@@ -21867,7 +21884,7 @@ elif menu == "타겟별베스트상품":
                 target_best_month_values.isin(target_best_selected_months)
             ].copy()
             target_best_month_text = " + ".join(
-                f"{month}월" for month in target_best_selected_months
+                f"{month:02d}월" for month in target_best_selected_months
             ) + " 합계"
         else:
             target_best_month_text = "전체 월"
@@ -21909,7 +21926,7 @@ elif menu == "타겟별베스트상품":
             ("여성", "5060"),
         ]
         st.caption(
-            f"조회기간 {pd.Timestamp(target_best_start).strftime('%Y-%m-%d')} ~ "
+            f"조회 기간 {pd.Timestamp(target_best_start).strftime('%Y-%m-%d')} ~ "
             f"{pd.Timestamp(target_best_end).strftime('%Y-%m-%d')} · "
             f"발송유형 {target_best_applied.get('send_type', '전체')} · "
             f"선택월 {target_best_month_text} · "
@@ -22658,7 +22675,7 @@ elif menu == "타겟분석":
     st.markdown('<div class="section-title">타겟별 성과</div>', unsafe_allow_html=True)
 
     target_date_range = st.date_input(
-        "기간 선택",
+        "조회 기간",
         [sends["_date"].min().date(), sends["_date"].max().date()],
         key="target_analysis_date_range",
     )
@@ -23179,7 +23196,7 @@ elif menu == "편성 프로그램":
                             for c in ["정상가", "행사가", "평균주문금액"]:
                                 view[c] = view[c].map(format_integer_price)
                             selectable_dataframe(
-                                view,
+                                view.rename(columns={"평균주문금액": "1회 주문금액"}),
                                 key=f"schedule_history_status_{stored_signature}_{status}",
                                 use_container_width=True, hide_index=True,
                             )
