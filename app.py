@@ -17902,20 +17902,51 @@ def _coupon_dashboard_style(view: pd.DataFrame):
 
 
 def _coupon_dashboard_chart(summary: pd.DataFrame, labels: list[str], *, estimated: bool = False):
-    """사용금액이 있으면 매출 분할, 없으면 쿠폰 건수 그래프를 표시합니다."""
+    """금액 분리 가능 기간은 사용/미사용, 불가능 기간은 원본 주문금액을 구분해 표시합니다.
+
+    원본 금액을 '미사용 주문금액'으로 오인하게 만들거나 결측을 0으로 채우지 않습니다.
+    """
     fig = go.Figure()
-    have_revenue = summary["쿠폰 사용 주문금액"].notna().any()
-    if have_revenue:
+    revenue_valid = (
+        summary["쿠폰 사용 주문금액"].notna()
+        & summary["쿠폰 미사용 주문금액"].notna()
+    )
+    have_revenue = bool(revenue_valid.any())
+    amount = pd.to_numeric(summary["주문금액"], errors="coerce")
+    amount_available = bool(amount.notna().any())
+
+    if have_revenue or amount_available:
         for column, name, color in [
             ("쿠폰 사용 주문금액", "쿠폰 사용 주문금액", "#2F6FEC"),
             ("쿠폰 미사용 주문금액", "쿠폰 미사용 주문금액", "#94A3B8"),
         ]:
             fig.add_trace(go.Bar(
-                name=name, x=labels, y=summary[column], marker_color=color,
+                name=name, x=labels, y=summary[column].where(revenue_valid),
+                marker_color=color,
                 hovertemplate="%{x}<br>" + name + ": %{y:,.0f}원<extra></extra>",
+            ))
+        # 해당 기간의 상품 중 단 한 행이라도 금액 계산이 불가능하면
+        # 집계값을 임의로 채우지 않고 원본 전체 주문금액을 별도 색상의 막대로 표시합니다.
+        if (~revenue_valid).any():
+            fig.add_trace(go.Bar(
+                name="원본 주문금액 (쿠폰 구분 불가)",
+                x=labels,
+                y=amount.where(~revenue_valid),
+                marker_color="#D99B40",
+                hovertemplate=(
+                    "%{x}<br>원본 주문금액: %{y:,.0f}원"
+                    "<br>쿠폰 사용/미사용 금액 구분 불가<extra></extra>"
+                ),
             ))
         y_title = "주문금액 (원)"
         title = "쿠폰 사용·미사용 주문금액" + (" (혜택가 기준)" if estimated else "")
+        # 0원인 기간은 데이터가 빠진 것으로 혼동되지 않게 값만 표시합니다.
+        for label, total in zip(labels, amount.tolist()):
+            if pd.notna(total) and float(total) == 0:
+                fig.add_annotation(
+                    x=label, y=0, text="0원", showarrow=False, yshift=10,
+                    font=dict(size=10, color="#64748B"),
+                )
     else:
         for column, name, color in [
             ("오천원적용", "5천원 쿠폰", "#2F6FEC"),
@@ -20929,8 +20960,50 @@ elif menu == "쿠폰사용현황":
     st.plotly_chart(coupon_chart, use_container_width=True, config={"displayModeBar": False})
     if coupon_period == "일별" and len(coupon_period_data) > 45:
         st.caption("일별 그래프는 가독성을 위해 최근 45일만 표시하며, 아래 표에는 선택 기간의 전체 일자를 표시합니다.")
-    if not coupon_has_revenue:
-        st.caption("계산 가능한 쿠폰 사용 주문금액이 없어 유형별 쿠폰 적용건수 그래프로 대체했습니다.")
+    # 날짜는 존재하지만 해당 기간 내 한 상품이라도 쿠폰 사용금액 산정이 불가능하면
+    # 파란/회색 막대를 그릴 수 없습니다. 대신 원본 전체 주문금액을 주황색으로 구분합니다.
+    coupon_invalid_mask = (
+        coupon_chart_data["쿠폰 사용 주문금액"].isna()
+        | coupon_chart_data["쿠폰 미사용 주문금액"].isna()
+    )
+    if coupon_invalid_mask.any():
+        invalid_periods = coupon_chart_data.loc[coupon_invalid_mask, "기간"].astype(str).tolist()
+        period_label = ", ".join(invalid_periods[:6])
+        if len(invalid_periods) > 6:
+            period_label += f" 외 {len(invalid_periods) - 6}개 기간"
+        st.caption(
+            "🟠 주황색 막대는 쿠폰 사용·미사용 금액을 정확히 나눌 수 없어 "
+            "**원본 주문금액 전체**를 표시한 기간입니다. "
+            f"해당 기간: {period_label}. 파란색·회색 막대와 합산하지 않습니다."
+        )
+        # 문제가 발생한 기간의 상품 로우 수를 확인할 수 있도록 요약을 제공합니다.
+        invalid_rows = coupon_work.loc[~coupon_work["_coupon_revenue_valid"]]
+        invalid_counts = invalid_rows.groupby(coupon_period_key, dropna=False).size()
+        invalid_detail = coupon_chart_data.loc[
+            coupon_invalid_mask, [coupon_period_key, "기간", "주문금액", "쿠폰적용건수"]
+        ].copy()
+        invalid_detail["금액 계산 불가 상품행"] = (
+            invalid_detail[coupon_period_key].map(invalid_counts).fillna(0).astype(int)
+        )
+        invalid_detail = invalid_detail.drop(columns=[coupon_period_key]).rename(
+            columns={"주문금액": "원본 주문금액", "쿠폰적용건수": "쿠폰 적용건수"}
+        )
+        with st.expander("금액 구분 불가 기간 확인", expanded=False):
+            st.dataframe(
+                invalid_detail.style.format({
+                    "원본 주문금액": "{:,.0f}",
+                    "쿠폰 적용건수": "{:,.0f}",
+                    "금액 계산 불가 상품행": "{:,.0f}",
+                }),
+                use_container_width=True, hide_index=True,
+            )
+            st.caption(
+                "금액 계산 불가 사유에는 쿠폰 적용 상품의 멤버십혜택가 누락·비정상 값 또는 "
+                "상품 주문금액·쿠폰 건수의 비정상 값 등이 포함됩니다. "
+                "원본의 가격/금액을 확인하면 해당 기간이 정상적인 사용·미사용 막대로 표시됩니다."
+            )
+    elif not coupon_has_revenue:
+        st.caption("계산 가능한 주문금액이 없어 쿠폰 유형별 적용건수 그래프로 표시했습니다.")
 
     coupon_period_display = _coupon_dashboard_display(coupon_period_data, ["기간"])
     st.dataframe(
