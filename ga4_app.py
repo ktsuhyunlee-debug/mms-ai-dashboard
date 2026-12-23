@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""쇼핑라운지 GA4 운영 인사이트 v10.2 · 6개 메뉴 · UX 내비게이션 개편 · 정수/천 단위 표기.
+"""쇼핑라운지 GA 탐색 보고서 v10.3 · 메뉴 겹침 수정 · API 호출/캐시 최적화 · 숫자 정수 표시.
 
 Streamlit Secrets:
 [service_account] json = '''서비스 계정 JSON 전체 내용'''
@@ -27,7 +27,7 @@ from google.oauth2 import service_account
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from google.auth.exceptions import GoogleAuthError
 
-st.set_page_config(page_title="쇼핑라운지 | 운영 분석", page_icon="📊", layout="wide", initial_sidebar_state="auto")
+st.set_page_config(page_title="쇼핑라운지 GA 탐색 보고서", page_icon="📊", layout="wide", initial_sidebar_state="auto")
 
 API = "https://analyticsdata.googleapis.com/v1beta"
 ALPHA = "https://analyticsdata.googleapis.com/v1alpha"
@@ -84,22 +84,22 @@ section[data-testid="stSidebar"] [class*="st-key-ga_nav_active_"]{
   box-shadow:inset 3px 0 0 #476AD6,0 3px 10px rgba(42,75,148,.035)}
 section[data-testid="stSidebar"] [class*="st-key-ga_nav_"] .stButton{margin:0}
 section[data-testid="stSidebar"] [class*="st-key-ga_nav_"] .stButton button{
-  width:100%;min-height:31px;justify-content:flex-start;text-align:left;
+  width:100%;min-height:43px;justify-content:flex-start;text-align:left;
   background:transparent!important;border:0!important;box-shadow:none!important;
-  padding:2px 7px;color:#40536F;font-weight:690;font-size:.88rem;
-  letter-spacing:-.02em;white-space:normal;line-height:1.4}
+  padding:8px 7px;color:#40536F;font-weight:690;font-size:.85rem;
+  letter-spacing:-.025em;white-space:normal!important;line-height:1.38;
+  height:auto!important;max-height:none!important;box-sizing:border-box}
+section[data-testid="stSidebar"] [class*="st-key-ga_nav_"] .stButton button [data-testid="stMarkdownContainer"]{
+  min-width:0;max-width:100%;white-space:normal!important;overflow-wrap:break-word;word-break:keep-all;
+  text-overflow:clip!important}
+section[data-testid="stSidebar"] [class*="st-key-ga_nav_"] .stButton button [data-testid="stIconMaterial"]{
+  flex-shrink:0}
 section[data-testid="stSidebar"] [class*="st-key-ga_nav_active_"] .stButton button{
   color:#2F56BE!important;font-weight:820!important}
 section[data-testid="stSidebar"] [class*="st-key-ga_nav_"] .stButton button:hover{
   background:transparent!important;color:#2D56BE!important}
 section[data-testid="stSidebar"] [class*="st-key-ga_nav_"] .stButton button:focus-visible{
   outline:2px solid #5177DA!important;outline-offset:2px!important}
-section[data-testid="stSidebar"] [class*="st-key-ga_nav_"] [data-testid="stCaptionContainer"]{
-  padding-left:35px;padding-right:3px;margin-top:-1px}
-section[data-testid="stSidebar"] [class*="st-key-ga_nav_"] [data-testid="stCaptionContainer"] p{
-  font-size:.695rem!important;line-height:1.35;color:#8A97AA;margin-bottom:2px}
-section[data-testid="stSidebar"] [class*="st-key-ga_nav_active_"] [data-testid="stCaptionContainer"] p{
-  color:#667FB2!important}
 .ga-sidebar-divider{height:1px;background:#E4EAF3;margin:20px 5px 16px}
 .ga-sidebar-help{display:flex;gap:9px;align-items:flex-start;padding:11px 12px;border-radius:12px;
  background:#FFF;border:1px solid #E9EDF6;margin:13px 0 6px}
@@ -244,28 +244,47 @@ class GAError(Exception):
     pass
 
 
-def api(cfg, token, action, payload=None, method="POST", alpha=False):
-    url=f"{ALPHA if alpha else API}/properties/{cfg['property']}"+action
-    cache=st.session_state.setdefault("ga4_v6_cache",OrderedDict())
-    key=hashlib.sha256(json.dumps([url,method,payload],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
-    now=dt.datetime.now(dt.timezone.utc)
-    if key in cache:
-        stamp, saved=cache[key]
-        if (now-stamp).total_seconds()<300: return saved
-        del cache[key]
+@st.cache_data(ttl=600, max_entries=240, show_spinner=False)
+def cached_api_request(property_id, account_email, action, method, payload_json, alpha, _token):
+    """Share non-sensitive aggregated GA4 reports between viewers for ten minutes.
+
+    The bearer token is never used as a cache key and never returned. The
+    property ID and service-account email *are* included, preventing accidental
+    mixing across GA4 properties or service accounts. Only successful API
+    responses are cached. Expiry ensures today's figures can update.
+    """
+    url=f"{ALPHA if alpha else API}/properties/{property_id}"+action
     try:
-        kw={"headers":{"Authorization":f"Bearer {token}"},"timeout":35}
-        if method=="POST": kw["json"]=payload or {}
+        kw={"headers":{"Authorization":f"Bearer {_token}"},"timeout":35}
+        if method=="POST":kw["json"]=json.loads(payload_json)
         result=requests.request(method,url,**kw)
         if not result.ok:
             try: msg=result.json().get("error",{}).get("message","요청 오류")
-            except ValueError: msg=result.text[:120]
+            except ValueError:msg=result.text[:120]
             raise GAError(f"GA4 {result.status_code}: {str(msg)[:230]}")
-        data=result.json()
+        return result.json()
     except requests.RequestException as exc:
         raise GAError(f"네트워크 오류: {type(exc).__name__}") from None
+
+
+def api(cfg, token, action, payload=None, method="POST", alpha=False):
+    """Per-session hot cache + 10-minute shared cache for repeat navigation."""
+    url=f"{ALPHA if alpha else API}/properties/{cfg['property']}"+action
+    payload_json=json.dumps(payload or {},sort_keys=True,ensure_ascii=False)
+    cache=st.session_state.setdefault("ga4_v6_cache",OrderedDict())
+    key=hashlib.sha256(json.dumps([url,method,payload_json],ensure_ascii=False).encode()).hexdigest()
+    now=dt.datetime.now(dt.timezone.utc)
+    if key in cache:
+        stamp,saved=cache[key]
+        if (now-stamp).total_seconds()<600:
+            cache.move_to_end(key)
+            return saved
+        del cache[key]
+    data=cached_api_request(str(cfg['property']),
+                            str(cfg['service_account_info']['client_email']),
+                            action,method,payload_json,alpha,token)
     cache[key]=(now,data)
-    while len(cache)>90: cache.popitem(last=False)
+    while len(cache)>120:cache.popitem(last=False)
     return data
 
 
@@ -563,13 +582,34 @@ def f_and(*args):
 def f_not(x):return {"notExpression":x}
 
 
-def report(cfg,token,start,end,dimensions,metrics,filters=None,limit=250,sort=None,offset=0):
+def report_payload(start,end,dimensions,metrics,filters=None,limit=250,sort=None,offset=0):
     req={"dateRanges":[{"startDate":str(start),"endDate":str(end)}],
-         "dimensions":[{"name":d} for d in dimensions], "metrics":[{"name":m} for m in metrics],
+         "dimensions":[{"name":d} for d in dimensions],"metrics":[{"name":m} for m in metrics],
          "limit":str(limit),"offset":str(offset),"keepEmptyRows":False}
     if filters:req["dimensionFilter"]=filters
-    if sort: req["orderBys"]=[{"metric":{"metricName":sort},"desc":True}]
+    if sort:req["orderBys"]=[{"metric":{"metricName":sort},"desc":True}]
+    return req
+
+
+def report(cfg,token,start,end,dimensions,metrics,filters=None,limit=250,sort=None,offset=0):
+    req=report_payload(start,end,dimensions,metrics,filters,limit,sort,offset)
     return api(cfg,token,":runReport",req)
+
+
+def batch_reports(cfg,token,requests_list):
+    """Retrieve up to five independent runReport payloads in one network call.
+
+    A batch failure falls back to ordinary per-report calls; does not turn
+    incompatible dimensions or missing fields into zero observations.
+    """
+    if not 1 <= len(requests_list) <= 5:raise ValueError('batch requests must be 1–5')
+    try:
+        response=api(cfg,token,":batchRunReports",{"requests":requests_list})
+        reports=response.get('reports',[])
+        if len(reports)!=len(requests_list):return None
+        return [frame(item) for item in reports]
+    except (GAError,ValueError,TypeError,KeyError):
+        return None
 
 
 def frame(raw):
@@ -813,6 +853,26 @@ def lounge_summary(cfg,token,start,end):
     df,_=safe_query(cfg,token,start,end,[],["activeUsers","screenPageViews","sessions","userEngagementDuration","newUsers"],shop_filter(),show_error=False)
     if df is None:return {}
     return {k:one(df,k) for k in ["activeUsers","screenPageViews","sessions","userEngagementDuration","newUsers"]}
+
+
+def overview_summary_pair(cfg,token,start,end,previous=None):
+    """Fetch 2/4 summary reports in one API call, with safe fallback."""
+    periods=[(start,end)]+([previous] if previous else [])
+    visits=['activeUsers','screenPageViews','sessions','userEngagementDuration','newUsers']
+    purchases=[GROSS_REVENUE,'transactions','totalPurchasers']
+    reports=[]
+    for s,e in periods:
+        reports.append(report_payload(s,e,[],visits,shop_filter()))
+        reports.append(report_payload(s,e,[],purchases,order_filter()))
+    groups=batch_reports(cfg,token,reports)
+    if groups is None:
+        result=[]
+        for s,e in periods:
+            result.append((lounge_summary(cfg,token,s,e),purchase_summary(cfg,token,s,e)))
+        return result
+    return [({k:one(groups[2*i],k) for k in visits},
+             {k:one(groups[2*i+1],k) for k in purchases})
+            for i in range(len(periods))]
 
 
 def returning_summary(cfg,token,start,end):
@@ -1310,10 +1370,19 @@ def profile_summary(cfg,token,start,end,meta,fields):
 
 def daily_merge(cfg,token,start,end,meta,period='일별'):
     dim={'일별':'date','주별':'yearWeek','월별':'yearMonth'}[period]
-    visits=optional_report(cfg,token,start,end,meta,[dim],['activeUsers','sessions','screenPageViews'],
-                           VISIT_FILTER,limit=1200)
-    sales=optional_report(cfg,token,start,end,meta,[dim],['totalPurchasers','transactions',GROSS_REVENUE],
-                          order_filter(),limit=1200)
+    metrics_visit=['activeUsers','sessions','screenPageViews']
+    metrics_sale=['totalPurchasers','transactions',GROSS_REVENUE]
+    if not field_is_available(meta,dim,*(metrics_visit+metrics_sale)):
+        return None
+    grouped=batch_reports(cfg,token,[
+        report_payload(start,end,[dim],metrics_visit,VISIT_FILTER,limit=1200),
+        report_payload(start,end,[dim],metrics_sale,order_filter(),limit=1200)
+    ])
+    if grouped is not None:
+        visits,sales=grouped
+    else:
+        visits=optional_report(cfg,token,start,end,meta,[dim],metrics_visit,VISIT_FILTER,limit=1200)
+        sales=optional_report(cfg,token,start,end,meta,[dim],metrics_sale,order_filter(),limit=1200)
     if visits is not None and sales is not None:
         result=visits.merge(sales,on=dim,how='outer').sort_values(dim)
         return result
@@ -1323,8 +1392,10 @@ def daily_merge(cfg,token,start,end,meta,period='일별'):
 def main_page(cfg,token,start,end,fields,meta):
     st.subheader('쇼핑라운지 한눈에 보기')
     st.caption('쇼핑라운지 화면 방문과 주문완료 화면 구매를 구분하여 집계합니다.')
-    v=lounge_summary(cfg,token,start,end)
-    p=purchase_summary(cfg,token,start,end)
+    compare=st.session_state.get('ga4_compare_v6',True)
+    previous=st.session_state.get('ga4_compare_dates_v6',previous_period(start,end)) if compare else None
+    summaries=overview_summary_pair(cfg,token,start,end,previous)
+    v,p=summaries[0]
     f=funnel(cfg,token,start,end,fields.get('page1'))
     conversion=stat_ratio(f[1],f[0]) if f else None
     kpi_four([
@@ -1337,10 +1408,8 @@ def main_page(cfg,token,start,end,fields,meta):
         st.caption('구매 전환율: 방문 고객과 구매 고객의 연결이 확인되지 않아 표시하지 않았습니다.')
     else:
         source_note('방문 고객 기준 구매 전환율(기간 내 순차 완료). 동일 방문 구간별 퍼널과는 구분합니다.')
-    if st.session_state.get('ga4_compare_v6',True):
-        ps,pe=st.session_state.get('ga4_compare_dates_v6',previous_period(start,end))
-        a=lounge_summary(cfg,token,ps,pe)
-        b=purchase_summary(cfg,token,ps,pe)
+    if compare:
+        a,b=summaries[1]
         diffs=[]
         for title,key,current,old in [
             ('방문 고객 수','activeUsers',v.get('activeUsers'),a.get('activeUsers')),
@@ -1484,8 +1553,17 @@ def click_data(cfg,token,start,end,meta,fields):
 
 
 def visitor_hours(cfg,token,start,end,meta):
-    v=optional_report(cfg,token,start,end,meta,['hour'],['activeUsers','sessions'],VISIT_FILTER,limit=30)
-    p=optional_report(cfg,token,start,end,meta,['hour'],['transactions',GROSS_REVENUE],order_filter(),limit=30)
+    if not field_is_available(meta,'hour','activeUsers','sessions','transactions',GROSS_REVENUE):
+        return None
+    grouped=batch_reports(cfg,token,[
+        report_payload(start,end,['hour'],['activeUsers','sessions'],VISIT_FILTER,limit=30),
+        report_payload(start,end,['hour'],['transactions',GROSS_REVENUE],order_filter(),limit=30)
+    ])
+    if grouped is not None:
+        v,p=grouped
+    else:
+        v=optional_report(cfg,token,start,end,meta,['hour'],['activeUsers','sessions'],VISIT_FILTER,limit=30)
+        p=optional_report(cfg,token,start,end,meta,['hour'],['transactions',GROSS_REVENUE],order_filter(),limit=30)
     if v is None or p is None:return None
     # Missing hour on a valid report is 0 for that *report*, not for an API failure.
     base=pd.DataFrame({'hour':[f'{i:02}' for i in range(24)]})
@@ -1721,9 +1799,14 @@ def stage_event_counts(cfg,token,start,end,meta):
              ('② 상품 상세 조회',f_and(VISIT_FILTER,f_contains('unifiedScreenName','>상품상세>'))),
              ('③ 주문 진행',f_and(f_eq('eventName','begin_checkout'),shop_filter())),
              ('④ 구매 완료',order_filter())]
+    grouped=batch_reports(cfg,token,[report_payload(start,end,[],['activeUsers'],filt)
+                                      for _,filt in options])
     rows=[]
-    for name,filter_ in options:
-        df,_=safe_query(cfg,token,start,end,[],['activeUsers'],filter_,show_error=False)
+    for i,(name,filter_) in enumerate(options):
+        if grouped is not None:
+            df=grouped[i]
+        else:
+            df,_=safe_query(cfg,token,start,end,[],['activeUsers'],filter_,show_error=False)
         rows.append({'단계':name,'단계 이벤트 활성 고객 수':one(df,'activeUsers'),
                      '단계별 전환율':'검증 필요','단계별 이탈률':'검증 필요'})
     return pd.DataFrame(rows)
@@ -1734,8 +1817,13 @@ def stage_by_dimension(cfg,token,start,end,meta,fields,dim):
     scopes=[('상품 상세 조회',f_and(VISIT_FILTER,f_contains('unifiedScreenName','>상품상세>'))),
             ('주문 진행',f_and(f_eq('eventName','begin_checkout'),shop_filter())),
             ('구매 완료',order_filter())]
-    for label,filter_ in scopes:
-        d=optional_report(cfg,token,start,end,meta,[dim],['activeUsers'],filter_,limit=80)
+    if not field_is_available(meta,dim,'activeUsers'):
+        return None
+    grouped=batch_reports(cfg,token,[report_payload(start,end,[dim],['activeUsers'],filt,limit=80)
+                                      for _,filt in scopes])
+    for i,(label,filter_) in enumerate(scopes):
+        d=grouped[i] if grouped is not None else optional_report(
+            cfg,token,start,end,meta,[dim],['activeUsers'],filter_,limit=80)
         if d is None:continue
         d=d.rename(columns={dim:'고객 구분','activeUsers':'활성 고객 수'})
         d['단계']=label
@@ -1771,6 +1859,14 @@ def conversion_page(cfg,token,start,end,fields,meta):
 
 
 
+def choose_nav_page(menu):
+    """Streamlit executes button callbacks *before* the next script run.
+
+    Using an on_click callback avoids an extra st.rerun() and its overhead.
+    """
+    st.session_state['ga_nav_selected_v102']=menu
+
+
 def render_sidebar_navigation():
     """High-contrast, grouped, keyboard-operable navigation for six stable menus.
 
@@ -1782,7 +1878,7 @@ def render_sidebar_navigation():
             '<div class="ga-brand">'
             '<div class="ga-brand-mark">SL</div>'
             '<div><div class="ga-brand-title">쇼핑라운지</div>'
-            '<div class="ga-brand-sub">GA4 · OPERATIONS ANALYTICS</div></div>'
+            '<div class="ga-brand-sub">GA 탐색 보고서</div></div>'
             '</div>',unsafe_allow_html=True)
 
         # Keep a valid selection when migrating from the old v10 radio navigation.
@@ -1802,17 +1898,16 @@ def render_sidebar_navigation():
             active=(chosen==menu)
             style='active' if active else 'idle'
             with st.container(key=f'ga_nav_{style}_{slug}'):
-                clicked=st.button(
+                st.button(
                     f'{index+1:02d}  {name}',
                     icon=icon,
                     key=f'ga_nav_button_{slug}',
                     help=description,
+                    on_click=choose_nav_page,
+                    args=(menu,),
                     use_container_width=True)
-                if active:
-                    st.caption(description)
-                if clicked:
-                    st.session_state['ga_nav_selected_v102']=menu
-                    st.rerun()
+                # 선택 메뉴 설명은 상단 헤더에 표시합니다.
+                # 카드 안에 caption을 넣으면 레이아웃에서 글자가 삐져나올 수 있습니다.
 
         st.markdown('<div class="ga-sidebar-divider"></div>',unsafe_allow_html=True)
         st.markdown(
@@ -1843,6 +1938,7 @@ def main():
                      key='ga_nav_refresh_v102',use_container_width=True):
             st.session_state.pop('ga4_v6_cache',None)
             st.session_state.pop('ga4_v63_admin_cache',None)
+            cached_api_request.clear()
             st.rerun()
         st.markdown(
             '<div class="ga-connection">'
@@ -1853,7 +1949,7 @@ def main():
         '<div class="hero"><div class="hero-top">'
         '<span class="hero-eyebrow">SHOPPING LOUNGE · ANALYTICS</span>'
         '<span class="hero-menu">'+html.escape(chosen)+'</span></div>'
-        '<div class="header-title">쇼핑라운지 운영 인사이트</div>'
+        '<div class="header-title">쇼핑라운지 GA 탐색 보고서</div>'
         '<div class="header-note">'+html.escape(NAV_HELP[MENUS.index(chosen)])+
         ' &nbsp; · &nbsp; '+start.strftime('%Y.%m.%d')+' ~ '+end.strftime('%Y.%m.%d')+'</div></div>', 
         unsafe_allow_html=True)
@@ -1868,7 +1964,7 @@ def main():
     with st.sidebar.expander('관리자용 · GA4 필드 진단',expanded=False):
         st.dataframe(pd.DataFrame([{'필드':k,'API 이름':v or '미등록/미확인'} for k,v in fields.items()]),
                      hide_index=True,use_container_width=True)
-    st.caption('v10.2 · 읽기 전용 GA4 Data API · 확인되지 않은 이벤트 연결/전환율은 계산하지 않습니다. '
+    st.caption('v10.3 · 읽기 전용 GA4 Data API · 조회 데이터 10분 캐시 · 확인되지 않은 이벤트 연결/전환율은 계산하지 않습니다. '
                '전체 데이터 표는 **집계 상세 데이터**이며 원본 고객 로그가 아닙니다.')
 
 
