@@ -13484,10 +13484,9 @@ def _build_target_best_integrated_views(
         sub = sub.sort_values("_date_sort", ascending=False, kind="stable")
         rows = []
         for _, group in sub.groupby("_integrated_key", sort=False, dropna=False):
-            # 같은 날짜·시간이라도 MMS/RCS가 병행됐거나 타겟이 다른 경우에는
-            # 각각의 실제 발송을 별도 회차로 계산합니다. 한 발송의 분할 상품행은 1회로 묶습니다.
+            # 동일 날짜·시간대의 MMS/RCS 병행 발송은 1회로 집계합니다.
+            # 타겟이 다른 상품행은 기존 타겟별 구분을 유지합니다.
             send_keys = _send_run_key_series(group).astype(str)
-            send_keys = send_keys + "|" + _weekly_kpi_channel_series(group).astype(str)
             if "성별" in group.columns:
                 send_keys = send_keys + "|" + group["성별"].fillna("").astype(str).str.strip()
             if "연령" in group.columns:
@@ -13615,12 +13614,10 @@ def _product_mix_period_metrics(
     else:
         order_quantity = product_quantity
 
-    # 월별 비교의 발송횟수는 날짜·시간대·유형(MMS/RCS)을 함께 보아 중복을 방지합니다.
-    # MMS와 RCS가 같은 날짜·시간대에 존재해도 서로 다른 발송으로 집계합니다.
+    # MMS/RCS 병행 발송도 실제 발송일·시간대가 같으면 1회로 집계합니다.
+    # 합산 기간의 주문금액·주문건수 및 1회 지표에 동일 분모를 사용합니다.
     if not send_rows.empty:
-        send_keys = _send_run_key_series(send_rows).astype(str)
-        send_channels = _weekly_kpi_channel_series(send_rows).reindex(send_rows.index).fillna("MMS")
-        send_count = int((send_keys + "|" + send_channels.astype(str)).nunique())
+        send_count = _unique_send_count(send_rows)
     else:
         send_count = _unique_send_count(product_rows)
 
@@ -13659,23 +13656,19 @@ def _product_mix_period_metrics(
         counts["300만원 이상 상품"] = int(amounts.ge(3_000_000).sum())
         counts["100만원 미만 상품"] = int(amounts.lt(1_000_000).sum())
 
+        # 가격이 실제 입력된 상품만 최저가 미확보 여부를 판정합니다.
+        # 최저가 여부(X/미확보)는 최저가 가격이 없는 상품의 대체 근거로 사용하지 않습니다.
         lowest = pd.to_numeric(
-            product_rows.get("발송일 최저가", pd.Series(pd.NA, index=product_rows.index)),
+            product_rows.get("발송일 최저가", pd.Series(pd.NA, index=product_rows.index))
+            .astype(str).str.replace(",", "", regex=False).str.replace("원", "", regex=False).str.strip(),
             errors="coerce",
         )
         benefit = pd.to_numeric(
-            product_rows.get("멤버십혜택가", pd.Series(pd.NA, index=product_rows.index)),
+            product_rows.get("멤버십혜택가", pd.Series(pd.NA, index=product_rows.index))
+            .astype(str).str.replace(",", "", regex=False).str.replace("원", "", regex=False).str.strip(),
             errors="coerce",
         )
-        if lowest.notna().any() and benefit.notna().any():
-            counts["최저가 미확보 상품"] = int((lowest.gt(0) & benefit.gt(lowest)).sum())
-        else:
-            status_col = first_col(product_rows, ["최저가 확보", "최저가 여부"])
-            if status_col:
-                status = product_rows[status_col].fillna("").astype(str).str.strip()
-                counts["최저가 미확보 상품"] = int(
-                    (status.eq("X") | status.str.contains("미확보", na=False)).sum()
-                )
+        counts["최저가 미확보 상품"] = int((lowest.gt(0) & benefit.gt(lowest)).sum())
 
         product_keys = _product_mix_product_keys(product_rows)
         counts["TOP30 상품 포함"] = int(product_keys.isin(top30_keys).sum())
@@ -17641,6 +17634,11 @@ def _prepare_coupon_rows(product_rows: pd.DataFrame) -> tuple[pd.DataFrame, list
         values = work[column] if column in work.columns else pd.Series(0, index=work.index)
         work[column] = pd.to_numeric(values, errors="coerce").fillna(0)
 
+    # 쿠폰 종류별 음수 사용건수는 사용자 선택에 따라 0건으로 처리합니다.
+    # 원본 주문건수·주문금액의 음수는 그대로 유지합니다.
+    for coupon_column in ["5천원 적용", "3천원 적용", "그 외 적용"]:
+        work[coupon_column] = work[coupon_column].clip(lower=0)
+
     # 제공된 세 종류의 쿠폰 적용 실적만 합산합니다.
     # 원본에 미적용 건수가 없으므로 0으로 가정하거나 전체 쿠폰 사용률을 만들지 않습니다.
     work["쿠폰 적용 합계"] = work["5천원 적용"] + work["3천원 적용"] + work["그 외 적용"]
@@ -17789,8 +17787,8 @@ def _coupon_dashboard_prepare(product_rows: pd.DataFrame) -> tuple[pd.DataFrame,
 
     used = work["쿠폰 적용 합계"].astype(float)
     orders = work["주문건수"].astype(float)
-    # 취소·반품으로 주문건수가 음수이거나 쿠폰 적용건수가 해당 행의 순주문건수보다
-    # 많을 수 있으므로 개별 행을 무효 처리하지 않습니다. 원본 부호를 유지합니다.
+    # 원본 주문건수의 음수는 유지하고, 쿠폰 사용건수만 0건 이상으로 정규화합니다.
+    # 쿠폰 적용건수가 순주문건수보다 커도 개별 행을 무효 처리하지 않습니다.
     work["쿠폰 사용 주문건수"] = used
     work["쿠폰 미사용 주문건수"] = orders - used
 
@@ -20903,7 +20901,7 @@ elif menu == "쿠폰사용현황":
         "쿠폰 사용 주문건수 = 5천원·3천원·기타 쿠폰 적용건수 합계 · "
         "쿠폰 미사용 주문건수 = 원본 주문건수 − 쿠폰 사용 주문건수 · "
         "쿠폰 사용률 = 쿠폰 사용 주문건수 ÷ 원본 주문건수. "
-        "취소·반품에 따른 음수와 초과 건수도 원본 부호 그대로 합산하므로 "
+        "쿠폰 종류별 음수 적용건수는 0건으로 처리하고 원본 주문건수의 음수는 유지하므로 "
         "사용률이 0~100% 범위를 벗어날 수 있습니다. "
         "원본 주문건수 합계가 0건인 경우 사용률은 '—'로 표시합니다."
     )
