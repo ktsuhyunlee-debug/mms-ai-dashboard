@@ -17943,7 +17943,7 @@ def _coupon_dashboard_chart(summary: pd.DataFrame, labels: list[str], *, estimat
 _menu_options = [
     "홈", "일일실적", "주간실적", "월간실적", "쿠폰사용현황", "실적요인분석",
     "상품구성비교", "상품구분", "타겟별베스트상품",
-    "타겟분석", "성과비교분석", "SEG분석", "편성 프로그램",
+    "타겟분석", "성과비교분석", "편성 프로그램",
 ]
 _menu_slug_to_name = {
     "home": "홈",
@@ -17957,30 +17957,28 @@ _menu_slug_to_name = {
     "target-best": "타겟별베스트상품",
     "product-mix": "상품구성비교",
     "compare": "성과비교분석",
-    "seg-effect": "SEG분석",
     "planning": "편성 프로그램",
 }
 _menu_name_to_slug = {v: k for k, v in _menu_slug_to_name.items()}
 
 _menu_groups = [
-    ("성과 현황", [
-        ("홈", "홈"),
-        ("일일실적", "일일실적"),
-        ("주간실적", "주간실적"),
-        ("월간실적", "월간실적"),
-        ("쿠폰 사용 현황", "쿠폰사용현황"),
-        ("실적 요인 분석", "실적요인분석"),
-        ("성과 비교 분석", "성과비교분석"),
+    ("실적 현황", [
+        ("종합 현황", "홈"),
+        ("월간 실적", "월간실적"),
+        ("주간 실적", "주간실적"),
+        ("일일 실적", "일일실적"),
     ]),
-    ("상품 분석", [
+    ("성과 분석", [
+        ("실적 비교", "성과비교분석"),
+        ("실적 변동 분석", "실적요인분석"),
+        ("쿠폰 성과 분석", "쿠폰사용현황"),
+    ]),
+    ("상품·타겟 분석", [
         ("상품별 성과", "상품구분"),
-        ("타겟별 베스트", "타겟별베스트상품"),
+        ("타겟별 상품 순위", "타겟별베스트상품"),
     ]),
-    ("타겟 분석", [
-        ("SEG 전후 비교", "SEG분석"),
-    ]),
-    ("운영", [
-        ("편성 프로그램", "편성 프로그램"),
+    ("운영 관리", [
+        ("발송 편성", "편성 프로그램"),
     ]),
 ]
 
@@ -18004,6 +18002,8 @@ if _query_menu in {"product-mix", "target"}:
     _query_menu = "compare"
 if _query_menu == "monthly-v2":  # 이전 월간 V2 공유 URL은 통합 월간 메뉴로 연결
     _query_menu = "monthly"
+if _query_menu == "seg-effect":  # 삭제된 SEG 전후 비교 메뉴의 예전 링크는 종합 현황으로 연결
+    _query_menu = "home"
 _query_menu_name = _menu_slug_to_name.get(_query_menu, "홈")
 if _query_menu in _menu_slug_to_name:
     st.session_state.dashboard_active_menu = _query_menu_name
@@ -18070,7 +18070,7 @@ except Exception:
 # 통합 성과 비교 분석: 상품 편성 분석(왼쪽) / 타겟 성과 분석(오른쪽).
 # 각 탭은 기간 전체/월별/주차별 11개 실적+6개 상품 구성 지표를 한 표에서 확인합니다.
 if menu == "성과비교분석":
-    st.markdown('<div class="section-title">성과 비교 분석</div>', unsafe_allow_html=True)
+    st.markdown('<div class="section-title">실적 비교</div>', unsafe_allow_html=True)
     st.caption("조회 기간·발송 유형·조회 단위를 공통으로 적용하고, 17개 실적·상품 구성 지표를 한 번에 비교합니다.")
 
     if "compare_analysis_view" not in st.session_state:
@@ -18159,8 +18159,8 @@ if menu == "성과비교분석":
 # 홈
 # ─────────────────────────────────────────────────────────────────────────────
 if menu == "홈":
-    st.markdown('<div class="section-title">홈 · 기간별 실적</div>', unsafe_allow_html=True)
-    st.caption("🔗 현재 브라우저 주소를 그대로 공유하면 홈 화면으로 바로 연결됩니다.")
+    st.markdown('<div class="section-title">종합 현황</div>', unsafe_allow_html=True)
+    st.caption("🔗 현재 브라우저 주소를 그대로 공유하면 종합 현황 화면으로 바로 연결됩니다.")
 
     home_date_series = sends["_date"] if "_date" in sends.columns else pd.Series(dtype="datetime64[ns]")
     home_valid_dates = pd.to_datetime(home_date_series, errors="coerce").dropna()
@@ -18801,7 +18801,7 @@ if menu == "홈":
 # 일일실적
 # ─────────────────────────────────────────────────────────────────────────────
 elif menu == "일일실적":
-    st.markdown('<div class="section-title">📊 일일실적 분석</div>', unsafe_allow_html=True)
+    st.markdown('<div class="section-title">📊 일일 실적</div>', unsafe_allow_html=True)
     dates = sorted(products["_date"].dt.date.unique(), reverse=True)
 
     _query_date_raw = _get_query_param("date").strip()
@@ -19179,7 +19179,7 @@ elif menu == "일일실적":
 # 주간실적
 # ─────────────────────────────────────────────────────────────────────────────
 elif menu == "주간실적":
-    st.markdown('<div class="section-title">📈 주간실적</div>', unsafe_allow_html=True)
+    st.markdown('<div class="section-title">📈 주간 실적</div>', unsafe_allow_html=True)
 
     # 연도 → 주차 순서로 선택하여 같은 주차명이 연도별로 섞이지 않도록 함
     # 공유 URL 예: ?menu=weekly&year=2026&week=0713주차
@@ -20112,7 +20112,7 @@ elif menu == "주간실적":
 # ─────────────────────────────────────────────────────────────────────────────
 elif menu == "월간실적":
     monthly_v2 = True  # kt_app.py 최신 V2 화면을 기본 월간실적으로 사용
-    _monthly_title = "📊 쇼핑라운지 실적 리포트"
+    _monthly_title = "📊 월간 실적"
     st.markdown(f'<div class="section-title">{_monthly_title}</div>', unsafe_allow_html=True)
 
     _monthly_dates = pd.concat([
@@ -20746,7 +20746,7 @@ elif menu == "월간실적":
 # 쿠폰 사용 현황
 # ─────────────────────────────────────────────────────────────────────────────
 elif menu == "쿠폰사용현황":
-    st.markdown('<div class="section-title">🎟️ 쿠폰 사용 현황</div>', unsafe_allow_html=True)
+    st.markdown('<div class="section-title">🎟️ 쿠폰 성과 분석</div>', unsafe_allow_html=True)
     st.caption(
         "상품 시트의 상품쿠폰적용(5000)·상품쿠폰적용(3000)·상품쿠폰적용(나머지)로 "
         "쿠폰 건수·유형별 비중을 집계하고, 상품별 멤버십혜택가×전체 쿠폰 사용건수로 쿠폰 사용 주문금액을 계산합니다."
@@ -21015,8 +21015,8 @@ elif menu == "쿠폰사용현황":
 # 실적 요인 분석
 # ─────────────────────────────────────────────────────────────────────────────
 elif menu == "실적요인분석":
-    st.caption("🔗 현재 브라우저 주소를 그대로 공유하면 실적 요인 분석 화면으로 바로 연결됩니다.")
-    st.markdown('<div class="section-title">실적 요인 분석</div>', unsafe_allow_html=True)
+    st.caption("🔗 현재 브라우저 주소를 그대로 공유하면 실적 변동 분석 화면으로 바로 연결됩니다.")
+    st.markdown('<div class="section-title">실적 변동 분석</div>', unsafe_allow_html=True)
     st.caption(
         "선택한 주간·월간·직접 지정 기간을 비교 기간과 동일 조건으로 대조해 상승·하락 요인을 확인합니다. "
         "상품별 CTR은 제공되지 않아 상품은 주문금액·가격, CTR은 발송 회차·타겟·SEG 기준으로 분석합니다."
@@ -21748,8 +21748,8 @@ elif menu == "상품구분":
 
 
 elif menu == "타겟별베스트상품":
-    st.caption("🔗 현재 브라우저 주소를 그대로 공유하면 타겟별 베스트 화면으로 바로 연결됩니다.")
-    st.markdown('<div class="section-title">타겟별 베스트</div>', unsafe_allow_html=True)
+    st.caption("🔗 현재 브라우저 주소를 그대로 공유하면 타겟별 상품 순위 화면으로 바로 연결됩니다.")
+    st.markdown('<div class="section-title">타겟별 상품 순위</div>', unsafe_allow_html=True)
     st.caption("선택 기간의 실제 발송 상품을 남성3040 / 남성5060 / 여성3040 / 여성5060별로 구분해 주문금액 높은 순으로 보여줍니다.")
 
     product_dates = pd.to_datetime(products.get("_date"), errors="coerce").dropna()
@@ -22577,443 +22577,6 @@ elif menu == "상품구성비교":
                 unsafe_allow_html=True,
             )
 
-elif menu == "SEG분석":
-    st.caption("🔗 현재 브라우저 주소를 그대로 공유하면 SEG 전후 비교 화면으로 바로 연결됩니다.")
-    st.markdown('<div class="section-title">SEG 전후 비교</div>', unsafe_allow_html=True)
-    st.caption("AS-IS와 TO-BE 기간을 각각 지정해 CTR·SPM·만건당 성과와 SEG별 이동을 비교합니다.")
-
-    st.markdown("""
-    <style>
-      .segv-kpi-card {background:#fff;border:1px solid #dfe4ec;border-radius:11px;padding:11px 14px;min-height:78px;box-shadow:0 2px 8px rgba(25,42,70,.035)}
-      .segv-kpi-label {font-size:14px;color:#5b6472;font-weight:850;margin-bottom:4px}
-      .segv-kpi-flow {font-size:21px;color:#111827;font-weight:900;line-height:1.22;white-space:nowrap}
-      .segv-kpi-flow .asis {color:#59616d}.segv-kpi-flow .arrow {color:#9aa2ae;padding:0 5px}.segv-kpi-flow .tobe {color:#5b3fd4}
-      .segv-kpi-delta {font-size:14px;font-weight:900;margin-top:4px}.segv-kpi-delta.up{color:#d11f1f}.segv-kpi-delta.down{color:#1e5dcc}.segv-kpi-delta.flat{color:#111827}
-      .segv-section-note {font-size:12px;color:#64748b;font-weight:750;margin-left:7px;letter-spacing:-.1px}
-      .segv-trend-summary {display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:8px 11px 6px;margin:0 0 4px;border:1px solid #e2e6ed;border-radius:9px;background:#fff;box-shadow:0 1px 5px rgba(25,42,70,.025)}
-      .segv-trend-name {font-size:16px;font-weight:900;color:#111827;white-space:nowrap}
-      .segv-trend-values {font-size:15px;font-weight:900;text-align:right;white-space:nowrap}
-      .segv-trend-values .asis {color:#59616d}.segv-trend-values .arrow {color:#9aa2ae;padding:0 4px}.segv-trend-values .tobe {color:#5b3fd4}.segv-trend-values .up {color:#d11f1f;margin-left:7px}.segv-trend-values .down {color:#1e5dcc;margin-left:7px}.segv-trend-values .flat {color:#111827;margin-left:7px}
-      .segv-period-note {font-size:13px;color:#475569;font-weight:800;margin:-2px 0 7px}
-    </style>
-    """, unsafe_allow_html=True)
-
-    seg_date_series = sends["_date"] if "_date" in sends.columns else pd.Series(dtype="datetime64[ns]")
-    seg_valid_dates = pd.to_datetime(seg_date_series, errors="coerce").dropna()
-    if seg_valid_dates.empty:
-        st.info("SEG 전후 비교에 사용할 발송일 데이터가 없습니다.")
-    else:
-        seg_data_min = seg_valid_dates.min().date()
-        seg_data_max = seg_valid_dates.max().date()
-        seg_calendar_year_min = min(seg_data_min.year, 2026, datetime.now().year)
-        seg_calendar_year_max = max(seg_data_max.year, 2026, datetime.now().year)
-        seg_calendar_min = datetime(seg_calendar_year_min, 1, 1).date()
-        seg_calendar_max = datetime(seg_calendar_year_max, 12, 31).date()
-
-        preferred_tobe_start = pd.Timestamp("2026-07-08").date()
-        if seg_data_min < preferred_tobe_start <= seg_data_max:
-            default_asis = (seg_data_min, preferred_tobe_start - pd.Timedelta(days=1))
-            default_tobe = (preferred_tobe_start, seg_data_max)
-            default_asis = (default_asis[0], pd.Timestamp(default_asis[1]).date())
-        else:
-            span_days = max(1, (pd.Timestamp(seg_data_max) - pd.Timestamp(seg_data_min)).days)
-            split = (pd.Timestamp(seg_data_min) + pd.Timedelta(days=max(1, span_days // 2))).date()
-            default_asis = (seg_data_min, max(seg_data_min, (pd.Timestamp(split) - pd.Timedelta(days=1)).date()))
-            default_tobe = (split, seg_data_max)
-
-        def _segv_range(value, fallback):
-            if isinstance(value, (list, tuple)) and len(value) == 2:
-                a, b = value
-            elif isinstance(value, (list, tuple)) and len(value) == 1:
-                a = b = value[0]
-            elif value:
-                a = b = value
-            else:
-                a, b = fallback
-            if a > b:
-                a, b = b, a
-            return a, b
-
-        p1, p2 = st.columns(2, gap="small")
-        with p1:
-            asis_period = st.date_input(
-                "AS-IS 기간",
-                value=default_asis,
-                min_value=seg_calendar_min,
-                max_value=seg_calendar_max,
-                format="YYYY-MM-DD",
-                key="seg_effect_asis_period",
-            )
-        with p2:
-            tobe_period = st.date_input(
-                "TO-BE 기간",
-                value=default_tobe,
-                min_value=seg_calendar_min,
-                max_value=seg_calendar_max,
-                format="YYYY-MM-DD",
-                key="seg_effect_tobe_period",
-            )
-
-        asis_start, asis_end = _segv_range(asis_period, default_asis)
-        tobe_start, tobe_end = _segv_range(tobe_period, default_tobe)
-
-        st.markdown('<div class="subsection-title" style="margin-top:10px;">발송 방식</div>', unsafe_allow_html=True)
-        channel_cols = st.columns([0.16, 0.16, 0.68], gap="small")
-        with channel_cols[0]:
-            seg_include_mms = st.checkbox("MMS", value=True, key="seg_effect_channel_mms")
-        with channel_cols[1]:
-            seg_include_rcs = st.checkbox("RCS", value=True, key="seg_effect_channel_rcs")
-        selected_seg_channels = []
-        if seg_include_mms:
-            selected_seg_channels.append("MMS")
-        if seg_include_rcs:
-            selected_seg_channels.append("RCS")
-        if not selected_seg_channels:
-            st.warning("발송 방식을 1개 이상 선택해주세요.")
-
-        # AS-IS / TO-BE 각각 여러 개의 제외 기간을 등록할 수 있습니다.
-        # 제외 범위가 서로 겹치면 합집합으로 한 번만 제외하며, 분석기간 밖 날짜는 자동으로 무시합니다.
-        for _side, _base_start in [("asis", asis_start), ("tobe", tobe_start)]:
-            _ranges_key = f"seg_effect_{_side}_exclude_ranges"
-            _next_key = f"seg_effect_{_side}_exclude_next_id"
-            if _ranges_key not in st.session_state:
-                st.session_state[_ranges_key] = [{"id": 1, "start": _base_start, "end": _base_start}]
-            if _next_key not in st.session_state:
-                st.session_state[_next_key] = 2
-
-        def _segv_safe_date(value, fallback):
-            parsed = pd.to_datetime(value, errors="coerce")
-            if pd.isna(parsed):
-                return fallback
-            return parsed.date()
-
-        def _segv_render_exclusion_editor(side_label, side_key, enabled, base_start):
-            ranges_key = f"seg_effect_{side_key}_exclude_ranges"
-            next_key = f"seg_effect_{side_key}_exclude_next_id"
-            ranges = st.session_state.get(ranges_key, [])
-            if not ranges:
-                ranges = [{"id": 1, "start": base_start, "end": base_start}]
-                st.session_state[ranges_key] = ranges
-                st.session_state[next_key] = max(2, int(st.session_state.get(next_key, 2)))
-
-            for item in ranges:
-                item["start"] = _segv_safe_date(item.get("start"), base_start)
-                item["end"] = _segv_safe_date(item.get("end"), base_start)
-
-            if not enabled:
-                return ranges
-
-            with st.expander(f"{side_label} 제외 기간 ({len(ranges)}개)", expanded=True):
-                delete_id = None
-                for idx, item in enumerate(ranges, start=1):
-                    row = st.columns([0.12, 1, 0.08, 1, 0.32])
-                    row[0].markdown(f"**{idx}**")
-                    item["start"] = row[1].date_input(
-                        f"{side_label} 제외 시작일 {idx}",
-                        value=item["start"],
-                        min_value=seg_calendar_min,
-                        max_value=seg_calendar_max,
-                        format="YYYY-MM-DD",
-                        key=f"seg_effect_{side_key}_exc_start_{item['id']}",
-                        label_visibility="collapsed",
-                    )
-                    row[2].markdown("<div style='text-align:center;padding-top:8px;'>~</div>", unsafe_allow_html=True)
-                    item["end"] = row[3].date_input(
-                        f"{side_label} 제외 종료일 {idx}",
-                        value=item["end"],
-                        min_value=seg_calendar_min,
-                        max_value=seg_calendar_max,
-                        format="YYYY-MM-DD",
-                        key=f"seg_effect_{side_key}_exc_end_{item['id']}",
-                        label_visibility="collapsed",
-                    )
-                    if row[4].button(
-                        "삭제",
-                        key=f"seg_effect_{side_key}_exc_del_{item['id']}",
-                        use_container_width=True,
-                        disabled=len(ranges) <= 1,
-                    ):
-                        delete_id = item["id"]
-
-                if delete_id is not None:
-                    st.session_state[ranges_key] = [x for x in ranges if x["id"] != delete_id]
-                    st.rerun()
-
-                if st.button(
-                    f"＋ {side_label} 제외 기간 추가",
-                    key=f"seg_effect_{side_key}_exc_add",
-                    use_container_width=True,
-                ):
-                    new_id = int(st.session_state.get(next_key, 2))
-                    st.session_state[next_key] = new_id + 1
-                    st.session_state[ranges_key].append({
-                        "id": new_id,
-                        "start": base_start,
-                        "end": base_start,
-                    })
-                    st.rerun()
-
-            return st.session_state.get(ranges_key, ranges)
-
-        ex1, ex2 = st.columns(2, gap="small")
-        with ex1:
-            asis_exclude_enabled = st.checkbox(
-                "AS-IS 제외 기간 사용",
-                value=False,
-                key="seg_effect_asis_exclude_enabled",
-            )
-            asis_exclude_ranges = _segv_render_exclusion_editor(
-                "AS-IS", "asis", asis_exclude_enabled, asis_start
-            )
-        with ex2:
-            tobe_exclude_enabled = st.checkbox(
-                "TO-BE 제외 기간 사용",
-                value=False,
-                key="seg_effect_tobe_exclude_enabled",
-            )
-            tobe_exclude_ranges = _segv_render_exclusion_editor(
-                "TO-BE", "tobe", tobe_exclude_enabled, tobe_start
-            )
-
-        def _segv_collect_exclusions(ranges, base_start, base_end, enabled):
-            if not enabled:
-                return [], 0
-            valid = []
-            invalid_count = 0
-            base_start_ts = pd.Timestamp(base_start).normalize()
-            base_end_ts = pd.Timestamp(base_end).normalize()
-            for item in ranges or []:
-                start_ts = pd.to_datetime(item.get("start"), errors="coerce")
-                end_ts = pd.to_datetime(item.get("end"), errors="coerce")
-                if pd.isna(start_ts) or pd.isna(end_ts) or start_ts > end_ts:
-                    invalid_count += 1
-                    continue
-                clipped_start = max(start_ts.normalize(), base_start_ts)
-                clipped_end = min(end_ts.normalize(), base_end_ts)
-                if clipped_start <= clipped_end:
-                    valid.append((clipped_start, clipped_end))
-            return valid, invalid_count
-
-        asis_exclusions, asis_invalid_exclusions = _segv_collect_exclusions(
-            asis_exclude_ranges, asis_start, asis_end, asis_exclude_enabled
-        )
-        tobe_exclusions, tobe_invalid_exclusions = _segv_collect_exclusions(
-            tobe_exclude_ranges, tobe_start, tobe_end, tobe_exclude_enabled
-        )
-
-        if asis_invalid_exclusions:
-            st.warning(f"AS-IS 제외 기간 중 시작일이 종료일보다 늦은 {asis_invalid_exclusions}개 구간은 적용하지 않습니다.")
-        if tobe_invalid_exclusions:
-            st.warning(f"TO-BE 제외 기간 중 시작일이 종료일보다 늦은 {tobe_invalid_exclusions}개 구간은 적용하지 않습니다.")
-
-        def _segv_exclusion_note(exclusions):
-            if not exclusions:
-                return ""
-            first_start, first_end = exclusions[0]
-            text = f"제외 {len(exclusions)}개 · {first_start:%Y-%m-%d}~{first_end:%m-%d}"
-            if len(exclusions) > 1:
-                text += f" 외 {len(exclusions) - 1}건"
-            return text
-
-        period_parts = [
-            f"AS-IS {asis_start:%Y-%m-%d} ~ {asis_end:%Y-%m-%d}",
-            f"TO-BE {tobe_start:%Y-%m-%d} ~ {tobe_end:%Y-%m-%d}",
-        ]
-        asis_exclusion_note = _segv_exclusion_note(asis_exclusions)
-        tobe_exclusion_note = _segv_exclusion_note(tobe_exclusions)
-        if asis_exclusion_note:
-            period_parts[0] += f" · {asis_exclusion_note}"
-        if tobe_exclusion_note:
-            period_parts[1] += f" · {tobe_exclusion_note}"
-        channel_note = " + ".join(selected_seg_channels) if selected_seg_channels else "미선택"
-        st.markdown(
-            f'<div class="segv-period-note">{period_parts[0]} &nbsp; / &nbsp; {period_parts[1]} &nbsp; · &nbsp; 발송방식 {channel_note}</div>',
-            unsafe_allow_html=True,
-        )
-
-        asis_df = _segv_prepare_period(sends, asis_start, asis_end, promotions, False)
-        tobe_df = _segv_prepare_period(sends, tobe_start, tobe_end, promotions, False)
-        if selected_seg_channels:
-            asis_df = asis_df[asis_df["_channel"].isin(selected_seg_channels)].copy()
-            tobe_df = tobe_df[tobe_df["_channel"].isin(selected_seg_channels)].copy()
-        else:
-            asis_df = asis_df.iloc[0:0].copy()
-            tobe_df = tobe_df.iloc[0:0].copy()
-
-        def _segv_apply_exclusions(df, exclusions):
-            if df is None or df.empty or not exclusions:
-                return df.copy() if isinstance(df, pd.DataFrame) else pd.DataFrame()
-            dates = pd.to_datetime(df["_date"], errors="coerce").dt.normalize()
-            excluded_mask = pd.Series(False, index=df.index, dtype=bool)
-            for start_ts, end_ts in exclusions:
-                excluded_mask |= dates.between(start_ts, end_ts, inclusive="both")
-            return df.loc[~excluded_mask].copy()
-
-        asis_df = _segv_apply_exclusions(asis_df, asis_exclusions)
-        tobe_df = _segv_apply_exclusions(tobe_df, tobe_exclusions)
-
-        if asis_df.empty or tobe_df.empty:
-            if asis_df.empty:
-                st.error("선택한 AS-IS 기간·발송방식에 분석 가능한 데이터가 없습니다.")
-            if tobe_df.empty:
-                st.error("선택한 TO-BE 기간·발송방식에 분석 가능한 데이터가 없습니다.")
-        else:
-            a_sum = _segv_summary(asis_df)
-            b_sum = _segv_summary(tobe_df)
-            a_group = _segv_group_summary(asis_df)
-            b_group = _segv_group_summary(tobe_df)
-            compare_df = _segv_compare_table(a_group, b_group)
-            conclusion1, conclusion2, improved_seg_count, comparable_seg_count = _segv_top_conclusion(a_sum, b_sum, compare_df)
-
-            # ① 개선 효과 요약: 2개씩 2줄
-            st.markdown('<div class="subsection-title">① 개선 효과 요약</div>', unsafe_allow_html=True)
-            metric_specs = [
-                ("CTR", a_sum["ctr"] * 100, b_sum["ctr"] * 100, "pct"),
-                ("SPM", a_sum["spm"], b_sum["spm"], "won"),
-                ("주문금액/만건", a_sum["amount_10k"], b_sum["amount_10k"], "won"),
-                ("주문건수/만건", a_sum["orders_10k"], b_sum["orders_10k"], "count"),
-            ]
-            krows = [st.columns(2, gap="small"), st.columns(2, gap="small")]
-            for idx, (label, av, bv, kind) in enumerate(metric_specs):
-                col = krows[idx // 2][idx % 2]
-                rel = _segv_relative_delta(bv, av)
-                if kind == "pct":
-                    at, bt, dt = f"{av:.1f}%", f"{bv:.1f}%", f"{bv-av:+.1f}%p"
-                elif kind == "count":
-                    at, bt, dt = f"{av:.1f}건", f"{bv:.1f}건", f"{bv-av:+.1f}건"
-                else:
-                    at, bt, dt = f"{av:,.0f}원", f"{bv:,.0f}원", f"{bv-av:+,.0f}원"
-                if rel is not None and kind != "pct":
-                    dt += f" · {rel*100:+.1f}%"
-                delta_cls = "up" if bv > av else ("down" if bv < av else "flat")
-                col.markdown(
-                    '<div class="segv-kpi-card">'
-                    f'<div class="segv-kpi-label">{label}</div>'
-                    f'<div class="segv-kpi-flow"><span class="asis">{at}</span><span class="arrow">→</span><span class="tobe">{bt}</span></div>'
-                    f'<div class="segv-kpi-delta {delta_cls}">{dt}</div></div>', unsafe_allow_html=True,
-                )
-            st.markdown(
-                '<div class="insight-box" style="padding:10px 14px;margin-top:6px;">'
-                f'<div style="font-weight:900;font-size:14px;margin-bottom:2px;">{_html.escape(conclusion1)}</div>'
-                f'<div style="color:#3f4b5b;font-size:13px;font-weight:700;">{_html.escape(conclusion2)}</div>'
-                '</div>', unsafe_allow_html=True,
-            )
-
-            st.markdown(
-                '<div class="subsection-title">② SEG별 전후 비교 '
-                '<span class="segv-section-note">회색=AS-IS / 보라=TO-BE / 증감은 빨강=개선·파랑=감소 · 전체 해제 시 성별·연령대 합산</span></div>',
-                unsafe_allow_html=True,
-            )
-            seg_filter_cols = st.columns([0.13, 0.13, 0.13, 0.61], gap="small")
-            with seg_filter_cols[0]:
-                show_seg1 = st.checkbox("SEG1", value=True, key="seg_compare_show_seg1")
-            with seg_filter_cols[1]:
-                show_seg2 = st.checkbox("SEG2", value=True, key="seg_compare_show_seg2")
-            with seg_filter_cols[2]:
-                show_seg3 = st.checkbox("SEG3", value=True, key="seg_compare_show_seg3")
-
-            selected_compare_segs = [
-                seg_label
-                for seg_label, checked in [
-                    ("SEG1", show_seg1), ("SEG2", show_seg2), ("SEG3", show_seg3)
-                ]
-                if checked
-            ]
-            if selected_compare_segs:
-                seg_compare_view = compare_df[
-                    compare_df["SEG"].fillna("").astype(str).isin(selected_compare_segs)
-                ].copy()
-                comparison_html = _segv_compare_table_html(seg_compare_view, show_seg_column=True)
-            else:
-                target_compare_view = _segv_target_compare_table(asis_df, tobe_df)
-                comparison_html = _segv_compare_table_html(target_compare_view, show_seg_column=False)
-            st.markdown(comparison_html, unsafe_allow_html=True)
-
-            st.markdown(
-                '<div class="subsection-title">③ 전체 성과 추이 '
-                '<span class="segv-section-note">회색 배경=AS-IS / 연보라 배경=TO-BE · 주차 라벨은 대각선 표시</span></div>',
-                unsafe_allow_html=True,
-            )
-            a_week = _segv_weekly(asis_df)
-            b_week = _segv_weekly(tobe_df)
-            trend_specs = ["CTR", "SPM", "주문금액/만건", "주문건수/만건"]
-            trend_rows = [st.columns(2, gap="small"), st.columns(2, gap="small")]
-            metric_raw = {
-                "CTR": (a_sum["ctr"], b_sum["ctr"]),
-                "SPM": (a_sum["spm"], b_sum["spm"]),
-                "주문금액/만건": (a_sum["amount_10k"], b_sum["amount_10k"]),
-                "주문건수/만건": (a_sum["orders_10k"], b_sum["orders_10k"]),
-            }
-            for idx, metric in enumerate(trend_specs):
-                col = trend_rows[idx // 2][idx % 2]
-                with col:
-                    av_text, bv_text, dv_text = _segv_metric_summary_values(a_sum, b_sum, metric)
-                    raw_a, raw_b = metric_raw[metric]
-                    delta_cls = "up" if raw_b > raw_a else ("down" if raw_b < raw_a else "flat")
-                    st.markdown(
-                        '<div class="segv-trend-summary">'
-                        f'<div class="segv-trend-name">{metric}</div>'
-                        f'<div class="segv-trend-values"><span class="asis">{av_text}</span><span class="arrow">→</span>'
-                        f'<span class="tobe">{bv_text}</span><span class="{delta_cls}">{dv_text}</span></div>'
-                        '</div>', unsafe_allow_html=True,
-                    )
-                    st.plotly_chart(
-                        _segv_metric_chart(a_week, b_week, metric, pd.Timestamp(tobe_start), compact=True),
-                        use_container_width=True,
-                        config={"displayModeBar": False, "responsive": True},
-                        key=f"seg_effect_trend_2x2_{idx}",
-                    )
-
-            st.markdown(
-                '<div class="subsection-title">④ 타겟별 CTR·SPM 추이 '
-                '<span class="segv-section-note">SEG1·2·3 주차별 추이 · 점선=AS-IS / 실선=TO-BE · 회색 배경=AS-IS / 연보라 배경=TO-BE</span></div>',
-                unsafe_allow_html=True,
-            )
-            target_trend_groups = [
-                ("남성", "3040"),
-                ("여성", "3040"),
-                ("남성", "5060"),
-                ("여성", "5060"),
-            ]
-            target_trend_tabs = st.tabs([
-                "남성 3040",
-                "여성 3040",
-                "남성 5060",
-                "여성 5060",
-            ])
-            for target_tab, (gender, age) in zip(target_trend_tabs, target_trend_groups):
-                with target_tab:
-                    asis_target_mask = (
-                        asis_df["_gender"].fillna("").astype(str).str.strip().eq(gender)
-                        & asis_df["_age"].fillna("").astype(str).str.replace(r"\.0$", "", regex=True).str.strip().eq(age)
-                    )
-                    tobe_target_mask = (
-                        tobe_df["_gender"].fillna("").astype(str).str.strip().eq(gender)
-                        & tobe_df["_age"].fillna("").astype(str).str.replace(r"\.0$", "", regex=True).str.strip().eq(age)
-                    )
-                    if not asis_target_mask.any() and not tobe_target_mask.any():
-                        st.info(f"선택 기간의 {gender} {age} SEG 데이터가 없습니다.")
-                    else:
-                        ctr_col, spm_col = st.columns(2, gap="small")
-                        with ctr_col:
-                            st.plotly_chart(
-                                _segv_target_metric_chart(
-                                    asis_df, tobe_df, gender, age, "CTR", pd.Timestamp(tobe_start)
-                                ),
-                                use_container_width=True,
-                                config={"displayModeBar": False, "responsive": True},
-                                key=f"seg_target_ctr_{gender}_{age}",
-                            )
-                        with spm_col:
-                            st.plotly_chart(
-                                _segv_target_metric_chart(
-                                    asis_df, tobe_df, gender, age, "SPM", pd.Timestamp(tobe_start)
-                                ),
-                                use_container_width=True,
-                                config={"displayModeBar": False, "responsive": True},
-                                key=f"seg_target_spm_{gender}_{age}",
-                            )
-
 elif menu == "타겟분석":
     st.markdown('<div class="subsection-title">타겟 성과 분석</div>', unsafe_allow_html=True)
 
@@ -23243,8 +22806,8 @@ elif menu == "타겟분석":
                     )
 
 elif menu == "편성 프로그램":
-    st.caption("🔗 현재 브라우저 주소를 그대로 공유하면 편성 프로그램 화면으로 바로 연결됩니다.")
-    st.markdown('<div class="section-title">🗓️ 편성 프로그램</div>', unsafe_allow_html=True)
+    st.caption("🔗 현재 브라우저 주소를 그대로 공유하면 발송 편성 화면으로 바로 연결됩니다.")
+    st.markdown('<div class="section-title">🗓️ 발송 편성</div>', unsafe_allow_html=True)
     st.caption(
         "발송 슬롯과 소재를 각각 입력한 뒤, 주력 상품 안에서 과거 주문금액을 우선으로 자동 편성합니다. "
         "같은 날짜의 동일 상품 중복 편성은 자동으로 제외됩니다."
