@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""쇼핑라운지 GA4 운영 인사이트 v10 · 확정한 6개 메뉴와 하단 상세 집계표.
+"""쇼핑라운지 GA4 운영 인사이트 v10.1 · 6개 메뉴 · 디자인 및 정수/천 단위 표기 개선.
 
 Streamlit Secrets:
 [service_account] json = '''서비스 계정 JSON 전체 내용'''
@@ -42,42 +42,66 @@ NAV_HELP = ["핵심 KPI · 고객 구성 · 인기 콘텐츠", "성별·연령·
 BLUE, TEAL, ORANGE, LIGHT = "#4765D2", "#169C99", "#F6A34F", "#ECF1FB"
 
 st.markdown("""<style>
-/* No negative margins or global stVerticalBlock gap overrides. */
-.block-container{padding:4.6rem 1.4rem 2.5rem!important;max-width:1540px!important}
-section[data-testid="stSidebar"]{background:#F7F9FD}
-section[data-testid="stSidebar"] .block-container{padding-top:1.8rem!important}
+/* ─── 쇼핑라운지 GA4 · clean operations design ─── */
+:root{--navy:#1E314F;--muted:#728198;--line:#E5ECF4;--blue:#446BD6;--teal:#169A96;--canvas:#F7F9FD}
+html,body,[data-testid="stAppViewContainer"]{font-family:'Pretendard','Noto Sans KR',sans-serif}
+[data-testid="stAppViewContainer"]{background:#FBFCFF}
+.block-container{padding:4.5rem 2rem 3.4rem!important;max-width:1530px!important}
+header[data-testid="stHeader"]{background:transparent}
 #MainMenu,footer{visibility:hidden}
-.header-title{font-size:clamp(1.4rem,2.1vw,1.9rem);letter-spacing:-.035em;font-weight:820;color:#253451;line-height:1.4;margin:.05rem 0 .2rem}
-.header-note{font-size:.81rem;color:#718199;margin:.25rem 0 1rem;line-height:1.6}
-.section-title{font-size:1.08rem;font-weight:760;color:#263C58;margin:1rem 0 .35rem}
-.scope-label{display:inline-block;border-radius:20px;background:#EAF0FC;color:#4055B6;font-size:.72rem;padding:3px 10px;font-weight:750}
+section[data-testid="stSidebar"]{background:#F4F7FC;border-right:1px solid #E3EAF4}
+section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"]{padding-top:1.7rem}
+section[data-testid="stSidebar"] div[role="radiogroup"]{gap:7px!important}
+section[data-testid="stSidebar"] div[role="radiogroup"]>label{background:#FFF;border:1px solid #E7ECF4;border-radius:11px;padding:9px 11px;transition:background .15s,border-color .15s}
+section[data-testid="stSidebar"] div[role="radiogroup"]>label:has(input:checked){background:#EAF0FF;border-color:#AABDEB}
+section[data-testid="stSidebar"] .stButton>button{border-radius:10px}
+/* Hero: a quiet, balanced summary masthead */
+.hero{padding:22px 24px 19px;background:linear-gradient(115deg,#F3F6FF 0%,#F9FBFF 60%,#F0F9F8 100%);border:1px solid #E3EAF6;border-radius:18px;margin:0 0 21px}
+.hero-top{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-bottom:9px}
+.hero-eyebrow{font-size:.69rem;letter-spacing:.10em;font-weight:800;color:#4A68AD}
+.hero-menu{font-size:.70rem;font-weight:750;color:#4160B4;background:#E6EDFF;padding:4px 9px;border-radius:18px}
+.header-title{font-size:clamp(1.48rem,2.3vw,2.05rem);letter-spacing:-.04em;font-weight:830;color:#203554;line-height:1.38;margin:0 0 7px}
+.header-note{font-size:.80rem;color:#6A7B95;line-height:1.55}
+.section-title{font-size:1.03rem;font-weight:800;color:#263A59;margin:1.4rem 0 .28rem;letter-spacing:-.02em}
+[data-testid="stHeading"] h2{font-size:1.36rem!important;letter-spacing:-.035em;color:#203450;padding-top:.15rem}
+[data-testid="stHeading"] h3,[data-testid="stHeading"] h4{font-size:1.08rem!important;letter-spacing:-.025em;color:#253D5D}
+[data-testid="stCaptionContainer"]{color:#8090A4}
+[data-testid="stMetric"]{background:#FFF;border:1px solid var(--line);border-radius:15px;padding:18px 17px;min-height:116px;box-shadow:0 4px 14px rgba(35,55,87,.045)}
+[data-testid="stMetricLabel"] p{font-size:.79rem!important;color:#6F7F96!important;font-weight:650!important}
+[data-testid="stMetricValue"]>div{font-size:clamp(1.2rem,1.8vw,1.67rem)!important;letter-spacing:-.035em;color:var(--navy);font-weight:800!important;white-space:normal;overflow-wrap:anywhere}
+[data-testid="stMetricDelta"]{font-size:.75rem}
+[data-testid="stVerticalBlockBorderWrapper"]>div:has(>div[data-testid="stVerticalBlock"]){border-radius:12px}
+[data-testid="stDataFrame"]{border:1px solid var(--line);border-radius:11px;overflow:hidden;box-shadow:0 1px 5px rgba(38,62,89,.025)}
+[data-testid="stTabs"] [data-baseweb="tab-list"]{gap:10px;border-bottom:1px solid var(--line)}
+[data-testid="stTabs"] button[role="tab"]{font-weight:700;color:#667792}
+[data-testid="stTabs"] button[aria-selected="true"]{color:#426BD7!important}
+[data-testid="stSegmentedControl"]{margin-bottom:.3rem}
+[data-testid="stSelectbox"]>div{border-radius:10px}
+[data-testid="stAlert"]{border-radius:11px}
+.stDownloadButton button{border-radius:10px;border-color:#CBD8EB;font-weight:650}
+.stDownloadButton button:hover{border-color:#7D9DE5;background:#F2F6FF}
+hr{border-color:#E8EEF5!important;margin:1.3rem 0}
+/* Legacy analysis boxes are retained for compatibility. */
 .kpi-overview{display:flex;flex-direction:column;gap:12px;width:100%;margin:12px 0 18px;clear:both}
 .kpi-overview-row{display:grid;gap:12px;align-items:stretch;min-width:0}
 .kpi-overview-row.row-five{grid-template-columns:repeat(5,minmax(0,1fr))}
 .kpi-overview-row.row-four{grid-template-columns:repeat(4,minmax(0,1fr))}
-.kpi{box-sizing:border-box;border:1px solid #E5EBF5;border-radius:14px;background:#FFF;min-width:0;min-height:134px;padding:14px 14px 15px;box-shadow:0 2px 8px rgba(30,49,80,.04);display:flex;flex-direction:column;gap:4px;overflow-wrap:anywhere}
-.kpi-name{color:#72829A;font-size:.78rem;font-weight:650;line-height:1.35}
-.kpi-value{color:#1E3150;font-size:clamp(1.13rem,1.55vw,1.57rem);font-weight:790;line-height:1.35;overflow-wrap:normal;word-break:keep-all;white-space:normal}
-.kpi-foot{font-size:.69rem;color:#7F8EA6;line-height:1.5;margin-top:auto}
-.kpi-delta{font-weight:700;font-size:.73rem;margin-top:2px}
-.kpi-delta.up{color:#187F6E}.kpi-delta.down{color:#C05D55}.kpi-delta.neutral{color:#7F8EA6}
-.insight-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:6px 0 14px}
-.insight-card{box-sizing:border-box;background:#F7F9FD;border:1px solid #E8EEF6;border-radius:12px;min-width:0;padding:15px;min-height:98px}
-.insight-head{font-size:.72rem;color:#6C7E98;font-weight:650;margin-bottom:8px}
-.insight-body{color:#273956;font-size:.87rem;font-weight:660;line-height:1.5;overflow-wrap:anywhere}
-.insight-sub{color:#8191A6;font-size:.7rem;margin-top:5px;line-height:1.4}
-@media(max-width:1160px){.kpi-overview-row.row-five,.kpi-overview-row.row-four{grid-template-columns:repeat(3,minmax(0,1fr))}}
-@media(max-width:780px){.kpi-overview-row.row-five,.kpi-overview-row.row-four,.insight-row{grid-template-columns:repeat(2,minmax(0,1fr))}.block-container{padding:4.3rem .85rem 2rem!important}}
-@media(max-width:470px){.kpi-overview-row.row-five,.kpi-overview-row.row-four,.insight-row{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.kpi{min-height:142px;padding:11px}.kpi-value{font-size:1.05rem}.kpi-foot{font-size:.64rem}}
-
-/* Summary-only OS comparison. No fixed height and no negative margins. */
+.kpi{box-sizing:border-box;border:1px solid #E5EBF5;border-radius:14px;background:#FFF;min-width:0;min-height:134px;padding:14px;display:flex;flex-direction:column;gap:4px}
+.kpi-name{color:#72829A;font-size:.78rem;font-weight:650}
+.kpi-value{color:#1E3150;font-size:clamp(1.15rem,1.55vw,1.6rem);font-weight:790}
+.kpi-foot{font-size:.7rem;color:#7F8EA6;line-height:1.5;margin-top:auto}
+.kpi-delta{font-weight:700;font-size:.73rem}.kpi-delta.up{color:#187F6E}.kpi-delta.down{color:#C05D55}
+.insight-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.insight-card{background:#F7F9FD;border:1px solid #E8EEF6;border-radius:12px;padding:15px}
+.insight-head{font-size:.72rem;color:#6C7E98;font-weight:650}.insight-body{color:#273956;font-size:.87rem;font-weight:660}
 .device-split{display:flex;flex-direction:column;gap:10px;margin:5px 0 3px}
-.device-entry{background:#F8FAFE;border:1px solid #E7EDF7;border-radius:10px;padding:10px 12px;min-width:0}
+.device-entry{background:#F8FAFE;border:1px solid #E7EDF7;border-radius:10px;padding:10px 12px}
 .device-title{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:.78rem;color:#324561;font-weight:680}
 .device-total{font-size:.94rem;color:#203755;font-weight:790;white-space:nowrap}
-.device-note{font-size:.69rem;color:#75849B;margin-top:5px;line-height:1.5}
-.device-bar{height:6px;background:#E9EEF8;border-radius:10px;margin-top:7px;overflow:hidden}
+.device-note{font-size:.69rem;color:#75849B;margin-top:5px}.device-bar{height:6px;background:#E9EEF8;border-radius:10px;margin-top:7px;overflow:hidden}
 .device-fill{height:100%;background:#5A79D1;border-radius:10px}
+@media(max-width:1080px){.block-container{padding:4.4rem 1.1rem 3rem!important}.kpi-overview-row.row-five,.kpi-overview-row.row-four{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:690px){.block-container{padding:4.2rem .8rem 2.5rem!important}.hero{padding:17px}.header-title{font-size:1.46rem}[data-testid="stMetric"]{padding:12px;min-height:102px}[data-testid="stMetricValue"]>div{font-size:1.23rem!important}}
 </style>""", unsafe_allow_html=True)
 
 
@@ -556,15 +580,49 @@ def order_filter():
 
 
 def human_number(x):
-    return "—" if x is None or pd.isna(x) else f"{x:,.0f}"
+    """Visible counts: grouping commas, no fractional digits."""
+    try:
+        return '—' if x is None or pd.isna(x) else f'{float(x):,.0f}'
+    except (TypeError, ValueError):
+        return '—'
 
 
 def krw(x):
-    if x is None or pd.isna(x): return "조회 불가"
-    x=float(x)
-    if abs(x)>=100000000:return f"{x/100000000:,.2f}억원"
-    if abs(x)>=10000:return f"{x/10000:,.1f}만원"
-    return f"{x:,.0f}원"
+    """Display the full won amount (no abbreviated, decimal 억/만원)."""
+    try:
+        return '조회 불가' if x is None or pd.isna(x) else f'{float(x):,.0f}원'
+    except (TypeError, ValueError):
+        return '조회 불가'
+
+
+def whole_percent(points, signed=False):
+    """Percentage points for presentation; nonzero sub-0.5 is not shown as 0%."""
+    try:
+        if points is None or pd.isna(points):return '—'
+        n=float(points)
+    except (ValueError, TypeError):return '—'
+    sign='+' if signed and n>0 else '-' if n<0 else ''
+    if n==0:return '0%'
+    if abs(n)<0.5:return f'{sign}<1%'
+    return f'{n:+.0f}%' if signed else f'{n:.0f}%'
+
+
+def number_columns(df):
+    """Presentation-only number format; identifiers remain text and numeric data stay numeric."""
+    if df is None or df.empty:return {}
+    cfg={}
+    for name in df.columns:
+        if pd.api.types.is_numeric_dtype(df[name]) and not pd.api.types.is_bool_dtype(df[name]):
+            is_pct='(%)' in str(name) or str(name).endswith('%')
+            cfg[name]=st.column_config.NumberColumn(
+                format='%.0f%%' if is_pct else '%,.0f',
+                alignment='right')
+    return cfg
+
+
+def show_dataframe(df, **kwargs):
+    """Consistent comma-separated, zero-decimal numbers in every displayed table."""
+    return st.dataframe(df, column_config=number_columns(df), **kwargs)
 
 
 def engagement(x):
@@ -582,7 +640,7 @@ def table(df,key,height=330):
     if df is None or df.empty:
         st.info("선택 기간에 표시할 데이터가 없습니다.")
         return
-    st.dataframe(df,hide_index=True,use_container_width=True,height=height)
+    show_dataframe(df,hide_index=True,use_container_width=True,height=height)
     a,b=st.columns(2)
     with a:
         st.download_button("엑셀 다운로드",excel_bytes(df),file_name=f"{key}.xlsx",
@@ -599,10 +657,23 @@ def excel_bytes(df):
     with pd.ExcelWriter(buffer,engine="xlsxwriter",engine_kwargs={"options":{"strings_to_formulas":False,"strings_to_urls":False}}) as writer:
         df.to_excel(writer,sheet_name="분석 결과",index=False)
         ws=writer.sheets["분석 결과"]
+        head_format=writer.book.add_format({'bold':True,'bg_color':'#EAF0FC',
+                                            'font_color':'#253B5A','valign':'vcenter',
+                                            'bottom':1,'bottom_color':'#CAD9EF'})
+        integer_format=writer.book.add_format({'num_format':'#,##0','align':'right'})
+        percent_format=writer.book.add_format({'num_format':'0"%"','align':'right'})
         for idx,col in enumerate(df.columns):
-            try: max_len=int(df[col].astype(str).str.len().clip(upper=44).max())
+            ws.write(0,idx,str(col),head_format)
+            try:max_len=int(df[col].astype(str).str.len().clip(upper=44).max())
             except (TypeError,ValueError):max_len=14
-            ws.set_column(idx,idx,min(46,max(13,max_len+3)))
+            width=min(48,max(15,max_len+3,len(str(col))+3))
+            if pd.api.types.is_numeric_dtype(df[col]) and not pd.api.types.is_bool_dtype(df[col]):
+                fmt=percent_format if '(%)' in str(col) or str(col).endswith('%') else integer_format
+                width=max(width,18)
+                ws.set_column(idx,idx,width,fmt)
+            else:
+                ws.set_column(idx,idx,width)
+        ws.set_row(0,24)
         ws.freeze_panes(1,0)
         ws.autofilter(0,0,len(df),len(df.columns)-1)
     return buffer.getvalue()
@@ -617,8 +688,8 @@ def bar(df,label,value,h=295,n=12):
                          text=values[value].map(lambda x:f"{x:,.0f}"),textposition="auto",
                          hovertemplate="%{customdata}<br>%{x:,.0f}<extra></extra>"))
     fig.update_layout(height=h,margin=dict(l=3,r=8,t=7,b=5),showlegend=False,
-                      xaxis=dict(showgrid=True,gridcolor="#EDF1F7"),yaxis=dict(tickfont=dict(size=10)),
-                      plot_bgcolor="white",paper_bgcolor="white")
+                      xaxis=dict(showgrid=True,gridcolor="#ECF0F7",tickformat=',.0f'),yaxis=dict(tickfont=dict(size=11,color='#566881')), 
+                      plot_bgcolor="white",paper_bgcolor="white",font=dict(family="Arial, sans-serif",color="#5D708C"))
     st.plotly_chart(fig,use_container_width=True,config={"displayModeBar":False})
 
 
@@ -641,7 +712,7 @@ def trend_plot(df,metric,period,widget_key):
         customdata=df[field],hovertemplate="%{x}<br>%{y:,.0f}<extra></extra>"))
     fig.update_layout(height=300,margin=dict(l=4,r=12,t=28,b=10),clickmode="event+select",
         xaxis=dict(showgrid=False,tickfont=dict(size=10)),
-        yaxis=dict(showgrid=True,gridcolor="#EDF1F7"),plot_bgcolor="white",paper_bgcolor="white")
+        yaxis=dict(showgrid=True,gridcolor="#EDF1F7",tickformat=",.0f"),plot_bgcolor="white",paper_bgcolor="white",font=dict(color="#536782"))
     try:
         event=st.plotly_chart(fig,key=widget_key,use_container_width=True,on_select="rerun",
                               selection_mode="points",config={"displayModeBar":False})
@@ -907,7 +978,7 @@ def scoped_raw_report(title, df, key, source='', note='', max_height=350):
         clean=clean[mask]
     st.caption(f'표시된 상세 행 **{len(clean):,}개** / 조회된 전체 행 **{len(df):,}개**'
                +(' · '+note if note else ''))
-    st.dataframe(clean, hide_index=True, use_container_width=True,
+    show_dataframe(clean, hide_index=True, use_container_width=True,
                  height=min(max_height, max(180, 38*min(len(clean)+1,9))))
     col1,col2=st.columns(2)
     with col1:
@@ -1020,7 +1091,7 @@ def show_os_overview(os_data):
         label=f'{int(round(people)):,}명' if pd.notna(people) else '조회 불가'
         sessions_label=f'{int(round(sessions)):,}회' if pd.notna(sessions) else '조회 불가'
         portion=float(max(0,min(100,pct))) if pd.notna(pct) else 0
-        percent=f'{pct:.1f}%' if pd.notna(pct) else '산출 불가'
+        percent=whole_percent(pct) if pd.notna(pct) else '산출 불가'
         entries.append(
             '<div class="device-entry">'
             f'<div class="device-title"><span>{os_name}</span><span class="device-total">{label}</span></div>'
@@ -1052,7 +1123,7 @@ def kpi_four(items):
     cols = st.columns(4, gap='small')
     for col, (label, number, unit, note) in zip(cols, items):
         value = (krw(number) if unit == '원' else
-                 f'{100*number:.1f}%' if unit == '비율' and number is not None else
+                 whole_percent(100*number) if unit == '비율' and number is not None else
                  human_number(number) if number is not None else '확인 필요')
         with col:
             st.metric(label, value, help=note)
@@ -1138,7 +1209,7 @@ def print_compact_table(title,df,n=7):
     if df is None or df.empty:
         st.caption('조회 가능한 값이 없습니다.')
     else:
-        st.dataframe(df.head(n),hide_index=True,use_container_width=True,height=260)
+        show_dataframe(df.head(n),hide_index=True,use_container_width=True,height=260)
 
 
 def source_note(message):
@@ -1215,7 +1286,7 @@ def main_page(cfg,token,start,end,fields,meta):
             ('구매금액',GROSS_REVENUE,p.get(GROSS_REVENUE),b.get(GROSS_REVENUE)),
             ('구매 건수','transactions',p.get('transactions'),b.get('transactions'))]:
             dr=change_ratio(current,old)
-            diffs.append(f'{title} {dr:+.1f}%' if dr is not None else f'{title} 비교 불가')
+            diffs.append(f'{title} {whole_percent(dr,signed=True)}' if dr is not None else f'{title} 비교 불가')
         st.caption('직전 기간 비교 · '+'  |  '.join(diffs))
 
     st.markdown('#### 방문·구매 추이')
@@ -1378,7 +1449,10 @@ def traffic_page(cfg,token,start,end,fields,meta):
             selected=st.selectbox('시간대 그래프 지표',['방문 고객 수','세션 수','구매 건수','구매금액'],key='v10_traffic_hour')
             metric={'방문 고객 수':'activeUsers','세션 수':'sessions','구매 건수':'transactions','구매금액':GROSS_REVENUE}[selected]
             fig=go.Figure(go.Bar(x=hours['hour'].astype(str)+'시',y=hours[metric],marker_color=BLUE))
-            fig.update_layout(height=300,margin=dict(l=4,r=6,t=12,b=8),paper_bgcolor='white',plot_bgcolor='white')
+            fig.update_traces(hovertemplate='%{x}<br>%{y:,.0f}<extra></extra>')
+            fig.update_layout(height=300,margin=dict(l=4,r=6,t=12,b=8),paper_bgcolor='white',plot_bgcolor='white',
+                              xaxis=dict(showgrid=False),yaxis=dict(gridcolor='#EDF1F7',tickformat=',.0f'),
+                              font=dict(color='#536782'))
             st.plotly_chart(fig,use_container_width=True,config={'displayModeBar':False})
             st.caption('시간대별 고유 고객 수는 시간 간 중복될 수 있고, 합계가 하루 고유 고객 수와 같지 않습니다.')
         entries=[('유입 소스·매체',d,'쇼핑라운지 화면 방문 이벤트에 연결된 세션 유입 정보'),
@@ -1469,7 +1543,7 @@ def individual_product(cfg,token,start,end,fields,meta,catalog):
     itemid=choices.iloc[index]['상품 ID']
     selected=catalog[catalog['상품 ID'].astype(str)==itemid]
     if not selected.empty:
-        st.dataframe(selected.head(1),hide_index=True,use_container_width=True)
+        show_dataframe(selected.head(1),hide_index=True,use_container_width=True)
         st.caption('상품 구매 수량·상품 수익은 KT멤버십 **전체 속성**의 상품 이벤트 참고값입니다. 쇼핑라운지 단독 구매금액으로 해석하지 마세요.')
     st.markdown('#### 상품 상세 방문 고객 vs 구매 고객 · 성별/연령')
     st.caption('방문은 쇼핑라운지 상품 상세 화면, 구매는 상품 ID 기준 전체 KT멤버십 속성입니다. 같은 출처의 값을 나란히 표시하며 수집 범위는 다를 수 있습니다.')
@@ -1616,7 +1690,7 @@ def conversion_page(cfg,token,start,end,fields,meta):
                '정확한 단계별 전환율·이탈률은 확인 전까지 임의 계산하지 않습니다.')
     stage=stage_event_counts(cfg,token,start,end,meta)
     st.markdown('#### 단계별 이벤트 참여 고객 · 참고')
-    st.dataframe(stage,hide_index=True,use_container_width=True)
+    show_dataframe(stage,hide_index=True,use_container_width=True)
     st.caption('이 표의 각 단계 활성 고객 수는 **독립적인 집계**이므로 서로 빼거나 나눠서 전환율·이탈률을 계산하면 안 됩니다.')
     st.markdown('#### 고객 특성별 단계 실적 · 참고')
     cat=st.segmented_control('고객 구분',['성별','연령','Android/iOS'],default='성별',key='v10_funnel_kind') or '성별'
@@ -1659,10 +1733,14 @@ def main():
             st.session_state.pop('ga4_v63_admin_cache',None)
             st.rerun()
         st.caption('GA4 속성 '+str(cfg['property'])+' · 서비스 계정 연결')
-    st.markdown('<div class="header-title">쇼핑라운지 운영 분석</div>',unsafe_allow_html=True)
-    st.markdown('<div class="header-note"><span class="scope-label">'+html.escape(chosen)+
-                '</span> &nbsp; '+start.strftime('%Y.%m.%d')+' ~ '+end.strftime('%Y.%m.%d')+
-                ' &nbsp; | &nbsp; 핵심 분석 → 상세 결과 → 전체 데이터</div>',unsafe_allow_html=True)
+    st.markdown(
+        '<div class="hero"><div class="hero-top">'
+        '<span class="hero-eyebrow">SHOPPING LOUNGE · ANALYTICS</span>'
+        '<span class="hero-menu">'+html.escape(chosen)+'</span></div>'
+        '<div class="header-title">쇼핑라운지 운영 분석</div>'
+        '<div class="header-note">'+start.strftime('%Y.%m.%d')+' ~ '+end.strftime('%Y.%m.%d')+
+        ' &nbsp; · &nbsp; 핵심 현황부터 전체 데이터까지 한눈에 확인하세요.</div></div>',
+        unsafe_allow_html=True)
     try:
         meta=metadata(cfg,token)
     except GAError as e:
@@ -1674,7 +1752,7 @@ def main():
     with st.sidebar.expander('관리자용 · GA4 필드 진단',expanded=False):
         st.dataframe(pd.DataFrame([{'필드':k,'API 이름':v or '미등록/미확인'} for k,v in fields.items()]),
                      hide_index=True,use_container_width=True)
-    st.caption('v10 · 읽기 전용 GA4 Data API · 확인되지 않은 이벤트 연결/전환율은 계산하지 않습니다. '
+    st.caption('v10.1 · 읽기 전용 GA4 Data API · 확인되지 않은 이벤트 연결/전환율은 계산하지 않습니다. '
                '전체 데이터 표는 **집계 상세 데이터**이며 원본 고객 로그가 아닙니다.')
 
 
