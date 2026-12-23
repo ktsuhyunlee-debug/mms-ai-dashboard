@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""쇼핑라운지 GA4 운영 인사이트 v9.0 · 5개 메뉴 + 메뉴별 상세 집계 데이터 표.
+"""쇼핑라운지 GA4 운영 인사이트 v10 · 확정한 6개 메뉴와 하단 상세 집계표.
 
 Streamlit Secrets:
 [service_account] json = '''서비스 계정 JSON 전체 내용'''
@@ -37,8 +37,8 @@ LOUNGE_TITLE = "KT멤버십>쇼핑라운지"
 # GA4 탐색의 「총 구매 수익」과 같은 grossPurchaseRevenue를 우선 사용합니다.
 GROSS_REVENUE = "grossPurchaseRevenue"
 PURCHASE_TITLE = "KT멤버십>쇼핑라운지>주문>주문완료"
-MENUS = ["01 · 종합 현황", "02 · 상품 분석", "03 · 기획전 분석", "04 · 유입 분석", "05 · 구매·쿠폰 분석"]
-NAV_HELP = ["방문·구매 핵심 KPI · 인기 TOP · 고객 요약", "상품 상세 방문·구매 고객 · 성별·연령", "기획전 조회·방문·고객·구매 연결", "시간대별 고객·세션·구매 · KT앱 클릭", "구매 추이 · 쿠폰별 거래 · 고객 특성"]
+MENUS = ["01 · 종합 현황", "02 · 고객 분석", "03 · 유입·클릭 분석", "04 · 상품·검색 분석", "05 · 기획전·화면 분석", "06 · 구매 전환 분석"]
+NAV_HELP = ["핵심 KPI · 고객 구성 · 인기 콘텐츠", "성별·연령·OS·등급·재방문·재구매", "유입 채널 · 전체 클릭 · 캠페인", "상품 상세 · 검색어 · 브랜드/카테고리", "기획전 TOP · 화면 조회 순위", "방문 → 상품 상세 → 주문 → 구매"]
 BLUE, TEAL, ORANGE, LIGHT = "#4765D2", "#169C99", "#F6A34F", "#ECF1FB"
 
 st.markdown("""<style>
@@ -69,9 +69,47 @@ section[data-testid="stSidebar"] .block-container{padding-top:1.8rem!important}
 @media(max-width:1160px){.kpi-overview-row.row-five,.kpi-overview-row.row-four{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:780px){.kpi-overview-row.row-five,.kpi-overview-row.row-four,.insight-row{grid-template-columns:repeat(2,minmax(0,1fr))}.block-container{padding:4.3rem .85rem 2rem!important}}
 @media(max-width:470px){.kpi-overview-row.row-five,.kpi-overview-row.row-four,.insight-row{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.kpi{min-height:142px;padding:11px}.kpi-value{font-size:1.05rem}.kpi-foot{font-size:.64rem}}
+
+/* Summary-only OS comparison. No fixed height and no negative margins. */
+.device-split{display:flex;flex-direction:column;gap:10px;margin:5px 0 3px}
+.device-entry{background:#F8FAFE;border:1px solid #E7EDF7;border-radius:10px;padding:10px 12px;min-width:0}
+.device-title{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:.78rem;color:#324561;font-weight:680}
+.device-total{font-size:.94rem;color:#203755;font-weight:790;white-space:nowrap}
+.device-note{font-size:.69rem;color:#75849B;margin-top:5px;line-height:1.5}
+.device-bar{height:6px;background:#E9EEF8;border-radius:10px;margin-top:7px;overflow:hidden}
+.device-fill{height:100%;background:#5A79D1;border-radius:10px}
 </style>""", unsafe_allow_html=True)
 
-# ------------------ Server-side service-account authentication ------------------
+
+
+CUSTOMER_FIELD_ALIASES={
+    'gender': ['고객_성별','고객 성별','up_gender','up_sex','user_gender','user_sex',
+               'customer_gender','customer_sex','gender','sex','성별'],
+    'age': ['고객_연령대','고객 연령대','up_age','user_age','user_age_group',
+            'customer_age','age_group','age','연령대','연령'],
+    'grade': ['고객_등급','고객 등급','up_grade','up_membership_grade',
+              'user_grade','membership_grade','membership_tier','member_grade',
+              'membership_level','grade','tier','등급'],
+    'login': ['고객_고객 로그인 유형','고객_로그인 유형','로그인 유형',
+              'up_login_type','user_login_type','up_login','user_login',
+              'login_type','login_method','auth_type','login','로그인'],
+}
+
+
+DISPLAY_NAMES = {
+    'date':'날짜', 'hour':'시간', 'yearWeek':'주차', 'yearMonth':'월',
+    'activeUsers':'방문 고객 수', 'sessions':'세션 수', 'screenPageViews':'조회수',
+    'transactions':'구매 건수', 'grossPurchaseRevenue':'구매금액(원)',
+    'totalPurchasers':'구매 고객 수', 'itemRevenue':'상품 수익(원) · KT멤버십 전체',
+    'itemsViewed':'상품 조회 수량', 'itemsPurchased':'상품 구매 수량',
+    'itemId':'상품 ID','itemName':'상품명','itemBrand':'브랜드','itemCategory':'카테고리',
+    'unifiedScreenName':'화면 이름','eventCount':'이벤트 수',
+    'sessionDefaultChannelGroup':'유입 채널','sessionSourceMedium':'유입 소스/매체',
+    'sessionCampaignName':'캠페인명','searchTerm':'검색어','itemListName':'상품 목록명',
+    'newVsReturning':'GA4 신규/재방문','operatingSystem':'운영체제',
+    'userGender':'GA4 성별','userAgeBracket':'GA4 연령대',
+}
+
 def config():
     """Read a server-side credential from Streamlit Secrets (never expose to clients)."""
     try:
@@ -116,7 +154,7 @@ def active_token(cfg):
         creds.refresh(GoogleAuthRequest())
     return creds.token
 
-# ----------------------------- REST & metadata -----------------------------
+
 class GAError(Exception):
     pass
 
@@ -210,22 +248,6 @@ def field_health(meta):
        "유입": ["sessionDefaultChannelGroup","sessionSourceMedium"],
     }
     return {name:all(available_meta(meta,f) for f in fields) for name,fields in groups.items()}
-
-
-# Actual names must be advertised by this property's metadata. The aliases
-# only help identify supported fields; none is submitted to the API blindly.
-CUSTOMER_FIELD_ALIASES={
-    'gender': ['고객_성별','고객 성별','up_gender','up_sex','user_gender','user_sex',
-               'customer_gender','customer_sex','gender','sex','성별'],
-    'age': ['고객_연령대','고객 연령대','up_age','user_age','user_age_group',
-            'customer_age','age_group','age','연령대','연령'],
-    'grade': ['고객_등급','고객 등급','up_grade','up_membership_grade',
-              'user_grade','membership_grade','membership_tier','member_grade',
-              'membership_level','grade','tier','등급'],
-    'login': ['고객_고객 로그인 유형','고객_로그인 유형','로그인 유형',
-              'up_login_type','user_login_type','up_login','user_login',
-              'login_type','login_method','auth_type','login','로그인'],
-}
 
 
 def customer_role_tags(meta, api_name):
@@ -438,16 +460,20 @@ def customer_field_mapping_ui(meta,fields):
 def f_eq(field,value):
     return {"filter":{"fieldName":field,"stringFilter":{"matchType":"EXACT","value":value}}}
 
+
 def f_contains(field,value):
     return {"filter":{"fieldName":field,"stringFilter":{"matchType":"CONTAINS","value":value,"caseSensitive":False}}}
 
+
 def f_regex(field,value):
     return {"filter":{"fieldName":field,"stringFilter":{"matchType":"FULL_REGEXP","value":value,"caseSensitive":False}}}
+
 
 def f_and(*args):
     parts=[x for x in args if x]
     if not parts:return None
     return parts[0] if len(parts)==1 else {"andGroup":{"expressions":parts}}
+
 
 def f_not(x):return {"notExpression":x}
 
@@ -532,6 +558,7 @@ def order_filter():
 def human_number(x):
     return "—" if x is None or pd.isna(x) else f"{x:,.0f}"
 
+
 def krw(x):
     if x is None or pd.isna(x): return "조회 불가"
     x=float(x)
@@ -544,42 +571,6 @@ def engagement(x):
     if x is None or pd.isna(x):return "—"
     s=round(float(x))
     return f"{s//60}분 {s%60:02d}초" if s>=60 else f"{s}초"
-
-
-def kpi(name,value,note="",type_="num"):
-    fmt=(krw(value) if type_=="krw" else engagement(value) if type_=="time" else
-         f"{value*100:,.1f}%" if type_=="rate" and value is not None else human_number(value))
-    note=html.escape(note)
-    st.markdown(f'<div class="kpi" title="{note}"><div class="kpi-name">{html.escape(name)}</div><div class="kpi-value">{fmt}</div>'
-                f'<div class="kpi-foot">{note or " "}</div></div>',unsafe_allow_html=True)
-
-
-def kpi_grid(items, changes=None):
-    """A single HTML flow with no columns prevents Streamlit element-height overlap."""
-    changes=changes or {}
-    def card(item):
-        name,value,*other=item
-        note=other[0] if other else ""
-        unit=other[1] if len(other)>1 else "num"
-        val=(krw(value) if unit=="krw" else engagement(value) if unit=="time" else
-             f"{value*100:,.1f}%" if unit=="rate" and value is not None else human_number(value))
-        if value is None and unit!="krw": val="조회 불가"
-        delta=changes.get(name)
-        if delta is None:
-            change_html='<div class="kpi-delta neutral">&nbsp;</div>'
-        else:
-            tone='up' if delta>0 else 'down' if delta<0 else 'neutral'
-            label=f"직전 기간 {delta:+,.1f}%" if delta else '직전 기간 0.0%'
-            change_html=f'<div class="kpi-delta {tone}">{html.escape(label)}</div>'
-        note_safe=html.escape(str(note))
-        return (f'<div class="kpi" title="{note_safe}">'
-                f'<div class="kpi-name">{html.escape(str(name))}</div>'
-                f'<div class="kpi-value">{html.escape(str(val))}</div>'
-                +change_html+f'<div class="kpi-foot">{note_safe or "&nbsp;"}</div></div>')
-    first=''.join(card(x) for x in items[:5])
-    second=''.join(card(x) for x in items[5:])
-    st.markdown('<div class="kpi-overview"><div class="kpi-overview-row row-five">'+first+
-                '</div><div class="kpi-overview-row row-four">'+second+'</div></div>',unsafe_allow_html=True)
 
 
 def heading(title,desc=""):
@@ -664,50 +655,6 @@ def trend_plot(df,metric,period,widget_key):
     return None
 
 
-def hour_table(cfg,token,day,metric,extra=None):
-    filter_=f_and(shop_filter(),extra)
-    df,raw=safe_query(cfg,token,day,day,["hour"],[metric],filter_,limit=24)
-    if df is None:return None
-    base=pd.DataFrame({"hour":[f"{k:02d}" for k in range(24)]})
-    if df.empty:base[metric]=0
-    else:
-        df["hour"]=df["hour"].astype(str).str.zfill(2)
-        base=base.merge(df[["hour",metric]],on="hour",how="left").fillna(0)
-    base["시간"]=base["hour"]+"시"
-    return base
-
-
-def day_drill(cfg,token,start,end,name,kind,chosen,extra=None):
-    """Graph → chosen date → hourly report. No API error is replaced with zero."""
-    dimension={"일별":"date","주별":"yearWeek","월별":"yearMonth"}[kind]
-    df,raw=safe_query(cfg,token,start,end,[dimension],[chosen],f_and(shop_filter(),extra),limit=1100)
-    if df is None:return
-    if df.empty:st.info("이 지표에 해당하는 날짜별 데이터가 없어요.");return
-    df=df.sort_values(dimension).reset_index(drop=True)
-    picked=trend_plot(df,chosen,kind,f"chart_{name}_{kind}_{chosen}_{start}_{end}")
-    quality(raw)
-    if kind!="일별":st.caption("시간대별 상세는 '일별' 모드에서 날짜를 선택하면 나타납니다.");return
-    date_options=pd.to_datetime(df["date"],format="%Y%m%d",errors="coerce").dt.strftime("%Y-%m-%d").tolist()
-    if not date_options:return
-    key=f"day_{name}_{start}_{end}"
-    if key not in st.session_state:st.session_state[key]=date_options[-1]
-    if picked:
-        parsed=pd.to_datetime(picked,format="%Y%m%d",errors="coerce")
-        if pd.notna(parsed):
-            candidate=parsed.strftime("%Y-%m-%d")
-            if candidate in date_options:st.session_state[key]=candidate
-    if st.session_state[key] not in date_options:st.session_state[key]=date_options[-1]
-    a,b=st.columns([1,4],vertical_alignment="center")
-    with a: chosen_day=st.selectbox("시간대별 상세 날짜",date_options,key=key)
-    with b: st.caption("일별 그래프의 점을 클릭하거나 날짜를 선택하면 해당 일자의 00~23시를 표시해요.")
-    h=hour_table(cfg,token,chosen_day,chosen,extra)
-    if h is None:return
-    fig=go.Figure(go.Bar(x=h["시간"],y=h[chosen],marker_color=TEAL,hovertemplate="%{x} · %{y:,.0f}<extra></extra>"))
-    fig.update_layout(height=200,margin=dict(l=4,r=8,t=6,b=5),xaxis=dict(tickfont=dict(size=10)),
-                      yaxis=dict(showgrid=True,gridcolor="#EDF1F7"),paper_bgcolor="white",plot_bgcolor="white")
-    st.plotly_chart(fig,use_container_width=True,config={"displayModeBar":False})
-
-
 def previous_period(start,end):
     length=(end-start).days+1
     last=start-dt.timedelta(days=1)
@@ -719,74 +666,8 @@ def change_ratio(current,previous):
     return (current-previous)/previous*100
 
 
-def insights(cards):
-    chunks=[]
-    for head,body,note in cards[:3]:
-        chunks.append('<div class="insight-card">'+
-            f'<div class="insight-head">{html.escape(str(head))}</div>'+
-            f'<div class="insight-body">{html.escape(str(body))}</div>'+
-            f'<div class="insight-sub">{html.escape(str(note))}</div></div>')
-    st.markdown('<div class="insight-row">'+''.join(chunks)+'</div>',unsafe_allow_html=True)
-
-
 def empty_label(v):
     return str(v) in ('', '(not set)', '(other)', 'None', 'nan')
-
-
-def date_hour_detail(cfg,token,start,end,metric,filter_,key_prefix,subtitle=''):
-    """Reuse the same dimension filter for the daily and hourly requests."""
-    daily,raw=safe_query(cfg,token,start,end,['date'],[metric],filter_,limit=550)
-    if daily is None or daily.empty:
-        st.info('선택한 항목의 일별 기록이 없어요.');return
-    daily=daily.sort_values('date').reset_index(drop=True)
-    picked=trend_plot(daily,metric,'일별',f'{key_prefix}_trend_{start}_{end}')
-    dates=pd.to_datetime(daily['date'],format='%Y%m%d',errors='coerce').dropna().dt.strftime('%Y-%m-%d').tolist()
-    if not dates:return
-    key=f'{key_prefix}_day_{start}_{end}'
-    if key not in st.session_state or st.session_state[key] not in dates:st.session_state[key]=dates[-1]
-    if picked:
-        parsed=pd.to_datetime(picked,format='%Y%m%d',errors='coerce')
-        if pd.notna(parsed) and parsed.strftime('%Y-%m-%d') in dates:
-            st.session_state[key]=parsed.strftime('%Y-%m-%d')
-    selected=st.selectbox('시간대별 상세 날짜',dates,key=key)
-    h,_=safe_query(cfg,token,selected,selected,['hour'],[metric],filter_,limit=24)
-    if h is None:return
-    full=pd.DataFrame({'hour':[f'{i:02d}' for i in range(24)]})
-    if h.empty:full[metric]=0
-    else:
-        h['hour']=h['hour'].astype(str).str.zfill(2)
-        full=full.merge(h[['hour',metric]],on='hour',how='left').fillna(0)
-    bars=['#7B93CE' if hh in ('11','16') else TEAL for hh in full['hour']]
-    fig=go.Figure(go.Bar(x=full['hour']+'시',y=full[metric],marker_color=bars,
-                         hovertemplate='%{x}: %{y:,.0f}<extra></extra>'))
-    st.caption('11시·16시 막대는 MMS/RCS 발송 시간대(11:30·16:00) 참고용으로 색을 구분했어요. 발송 효과를 확정하는 지표는 아닙니다.')
-    fig.update_layout(height=210,margin=dict(l=5,r=8,t=7,b=10),
-        xaxis=dict(tickfont=dict(size=10)),yaxis=dict(gridcolor='#EDF1F7'),
-        paper_bgcolor='white',plot_bgcolor='white')
-    st.plotly_chart(fig,use_container_width=True,config={'displayModeBar':False})
-    if subtitle:st.caption(subtitle)
-    quality(raw)
-
-
-def weekday_hour_heatmap(cfg,token,start,end,mode):
-    metric={'페이지 조회수':'screenPageViews','구매 건수':'transactions',
-            '구매 금액':GROSS_REVENUE}[mode]
-    filter_=order_filter() if mode in ('구매 건수','구매 금액') else shop_filter()
-    df,raw=safe_query(cfg,token,start,end,['dayOfWeek','hour'],[metric],filter_,limit=300)
-    if df is None or df.empty:return
-    # dayOfWeek: 0=Sunday .. 6=Saturday (GA4 property timezone)
-    df['d']=pd.to_numeric(df['dayOfWeek'],errors='coerce')
-    df['h']=pd.to_numeric(df['hour'],errors='coerce')
-    week=[1,2,3,4,5,6,0]
-    matrix=[[df.loc[(df['d']==day)&(df['h']==hour),metric].sum() for hour in range(24)] for day in week]
-    fig=go.Figure(go.Heatmap(z=matrix,x=[f'{x:02d}시' for x in range(24)],
-        y=['월','화','수','목','금','토','일'],colorscale='Blues',
-        hovertemplate='%{y}요일 %{x}<br>'+mode+': %{z:,.0f}<extra></extra>'))
-    fig.update_layout(height=310,margin=dict(l=5,r=6,t=8,b=8),
-                      yaxis=dict(autorange='reversed'),paper_bgcolor='white')
-    st.plotly_chart(fig,use_container_width=True,config={'displayModeBar':False})
-    st.caption('GA4 속성 시간대 기준. 11시·16시대 이용과 MMS/RCS의 직접적인 인과관계를 의미하지 않습니다.')
-    quality(raw)
 
 
 def purchase_summary(cfg,token,start,end):
@@ -853,253 +734,6 @@ def funnel(cfg,token,start,end,field):
     return None
 
 
-def coupon_data(cfg,token,start,end,fields,sort_metric='transactions'):
-    field=fields.get('coupon')
-    if not field:return None,None
-    filt=f_and(order_filter(),f_not(f_eq(field,'(not set)')),f_not(f_eq(field,'')))
-    return safe_query(cfg,token,start,end,[field],['transactions',GROSS_REVENUE],
-                      filt,limit=1000,sort=sort_metric)
-
-
-def top_cards(cfg,token,start,end,fields):
-    """Three independently sourced highlights, without inventing an attribution link."""
-    p,_=page_data(cfg,token,start,end)
-    best_promo=None
-    codes=set()
-    if p is not None and not p.empty:
-        subset=p[p['페이지 유형']=='기획전'].sort_values('screenPageViews',ascending=False)
-        if not subset.empty:
-            row=subset.iloc[0]
-            best_promo=(f"기획전 {promotion_id(row['unifiedScreenName']) or '화면'}",
-                        f"조회 {human_number(row['screenPageViews'])}회")
-        items=p[p['페이지 유형']=='상품 상세']['unifiedScreenName'].astype(str)
-        codes=set(items.str.extract(r'>상품상세>(\d{6,})',expand=False).dropna())
-    c,_=coupon_data(cfg,token,start,end,fields)
-    best_coupon=None
-    if c is not None and not c.empty:
-        c=c[~c[fields['coupon']].astype(str).map(empty_label)]
-        if not c.empty:
-            row=c.sort_values('transactions',ascending=False).iloc[0]
-            best_coupon=(str(row[fields['coupon']]),f"쿠폰 포함 거래 {human_number(row['transactions'])}건")
-    best_item=None
-    if codes:
-        d,_=safe_query(cfg,token,start,end,['itemId','itemName'],['itemsPurchased'],
-                       limit=6000,sort='itemsPurchased',show_error=False)
-        if d is not None and not d.empty:
-            d=d[d['itemId'].astype(str).isin(codes)]
-            if not d.empty:
-                row=d.sort_values('itemsPurchased',ascending=False).iloc[0]
-                best_item=(str(row['itemName']),f"구매 수량 {human_number(row['itemsPurchased'])}개 · 전체 속성")
-    cards=[('인기 기획전',best_promo,'쇼핑라운지 기획전 조회수 기준'),
-           ('많이 사용한 쿠폰',best_coupon,'주문완료 화면의 쿠폰 포함 거래 수'),
-           ('인기 상품(참고)',best_item,'상품 ID 매칭 · 전체 KT멤버십 속성 구매 수량')]
-    return [(h,x[0] if x else '표시할 데이터 없음',x[1] if x else scope) for h,x,scope in cards]
-
-
-def overview(cfg,token,start,end,fields,meta=None):
-    heading('핵심 운영 지표','활성 고객 · 구매 · 페이지 이용을 한눈에 확인합니다. 전체 KPI 9개는 그대로 유지해요.')
-    current=lounge_summary(cfg,token,start,end)
-    sales=purchase_summary(cfg,token,start,end)
-    returning=returning_summary(cfg,token,start,end)
-    active=current.get('activeUsers')
-    first=current.get('newUsers')
-    if first==0 and active and active>0:first=None
-    total_time=current.get('userEngagementDuration')
-    avg=(total_time/active) if active and total_time is not None else None
-    closed=funnel(cfg,token,start,end,fields.get('page1'))
-    conversion=closed[1]/closed[0] if closed and closed[0] else None
-    changes={}
-    notes=[]
-    prev_label=''
-    if st.session_state.get('ga4_compare_v6',True):
-        p_start,p_end=st.session_state.get('ga4_compare_dates_v6',previous_period(start,end))
-        prev_label=f'{p_start:%m/%d}~{p_end:%m/%d}'
-        prior=lounge_summary(cfg,token,p_start,p_end)
-        prev_sales=purchase_summary(cfg,token,p_start,p_end)
-        for name,now,old in [
-            ('활성 사용자',active,prior.get('activeUsers')),
-            ('세션 수',current.get('sessions'),prior.get('sessions')),
-            ('페이지 조회수',current.get('screenPageViews'),prior.get('screenPageViews')),
-            ('구매 금액',sales.get(GROSS_REVENUE),prev_sales.get(GROSS_REVENUE)),
-            ('구매 건수',sales.get('transactions'),prev_sales.get('transactions'))]:
-            changes[name]=change_ratio(now,old)
-        for name in ('활성 사용자','구매 금액','구매 건수'):
-            delta=changes.get(name)
-            if delta is not None:
-                notes.append((name,f"직전 동일 기간보다 {abs(delta):.1f}% {'증가' if delta>0 else '감소' if delta<0 else '변화 없음'}",
-                              '원인 확정이 아닌 관찰된 기간별 변화'))
-        if not notes:notes.append(('기간 비교','비교 가능한 지표가 부족해요.','집계 범위와 기간을 확인해 주세요.'))
-        st.caption(f'비교 기간: {p_start:%Y.%m.%d} ~ {p_end:%Y.%m.%d}' +
-                   (' · 일수가 달라 직접 비교에 유의하세요' if (p_end-p_start).days != (end-start).days else ' · 동일 일수'))
-    if not notes:
-        notes=[('활성 사용자',f'{human_number(active)}명' if active is not None else '조회할 수 없음','쇼핑라운지 화면 기록 기준'),
-               ('구매 수익',krw(sales.get(GROSS_REVENUE)),'주문완료 화면 purchase 이벤트 기준'),
-               ('구매 거래',f"{human_number(sales.get('transactions'))}건",'동일 화면의 거래 수')]
-    items=[
-        ('활성 사용자',active,'쇼핑라운지 화면을 이용한 활성 고객'),
-        ('세션 수',current.get('sessions'),'쇼핑라운지 화면과 연결된 방문 세션'),
-        ('페이지 조회수',current.get('screenPageViews'),'쇼핑라운지 화면이 열린 횟수'),
-        ('구매 금액',sales.get(GROSS_REVENUE),'주문완료 화면 총 구매 수익','krw'),
-        ('신규 사용자',first,'앱 first_open 성격 · 쇼핑라운지 최초 방문과 다름'),
-        ('평균 참여 시간',avg,'활성 사용자당 참여 시간','time'),
-        ('구매 건수',sales.get('transactions'),'쇼핑라운지 주문완료 화면 거래 수'),
-        ('구매 전환율',conversion,'닫힌 진입→주문완료 퍼널 기준','rate'),
-        ('재방문 사용자',returning,'GA4 기존 이용자 기준 · 쇼핑라운지 반복 방문과 다름'),
-    ]
-    kpi_grid(items,changes)
-    with st.expander('ⓘ 숫자와 집계 기준을 쉽게 설명해 드려요',expanded=False):
-        st.markdown("""**활성 사용자**: 선택 기간에 쇼핑라운지 관련 화면을 이용한 고객 수.  
-**페이지 조회수**: 화면이 열린 횟수로, 같은 사람이 여러 번 열면 여러 번 집계돼요.  
-**세션 수**: 방문 세션 수로, 사람 수와 다릅니다.  
-**구매 금액·건수**: 쇼핑라운지 *주문완료 화면의 purchase* 기준이며 결제 시스템 정산 확정액과는 다를 수 있어요.  
-**신규 사용자**: GA4 앱 첫 이용 기준입니다. 0이 나오는 등 수집 방식이 불분명하면 '조회 불가'로 표시합니다.  
-**재방문 사용자**: GA4의 returning 상태 기준이며 쇼핑라운지 자체 재방문을 뜻하지는 않아요.  
-**구매 전환율**: 동일한 퍼널에서 진입 후 주문완료 단계에 도달한 사용자 비율로, API에서 확인되면 표시합니다.""")
-    heading('이번 기간의 변화')
-    insights(notes)
-    if any(abs(changes.get(k) or 0)>=30 for k in ('활성 사용자','구매 금액','구매 건수')):
-        st.caption('참고: 직전 기간 대비 30% 이상 움직인 지표가 있습니다. 원인을 확정하는 경고가 아니라 변화 폭을 알려주는 안내예요.')
-    heading('가장 많이 본 기획전 · 사용한 쿠폰 · 구매한 상품')
-    insights(top_cards(cfg,token,start,end,fields))
-    st.caption('상품은 쇼핑라운지 상품 상세 화면 ID와 일치하는 상품의 **KT멤버십 전체 속성** 구매 수량입니다. 쇼핑라운지 단독 매출로 해석하지 마세요.')
-    with st.expander('고객 특성 요약 · 성별/연령 출처별 비교',expanded=False):
-        st.caption('쇼핑라운지 화면의 screen_view 기준. 회원정보와 Google 추정 인구통계의 수치가 다를 수 있습니다.')
-        if meta is not None:
-            entries=list(demographic_source_fields(meta,fields))
-            cols=st.columns(2)
-            for i,kind in enumerate(['성별','연령']):
-                with cols[i]:
-                    st.markdown('**'+kind+'**')
-                    for source,part,dim in entries:
-                        if part!=kind:continue
-                        d,r=safe_query(cfg,token,start,end,[dim],['activeUsers'],
-                                       f_and(shop_filter(),f_eq('eventName','screen_view')),
-                                       limit=100,show_error=False)
-                        if d is None or d.empty:
-                            st.caption(source+': 집계 불가');continue
-                        d=d.rename(columns={dim:kind,'activeUsers':'활성 사용자 수'})
-                        d=privacy_aggregate(d,'활성 사용자 수')
-                        eligible=d.dropna(subset=['활성 사용자 수'])
-                        st.caption(source)
-                        if not eligible.empty:
-                            st.dataframe(eligible.sort_values('활성 사용자 수',ascending=False).head(8),
-                                         hide_index=True,use_container_width=True)
-                        else:st.caption('표시 가능한 고객 집단 없음')
-        else:st.caption('고객 특성 메타데이터를 확인할 수 없습니다.')
-
-    heading('일별 추이와 시간대 패턴')
-    mode=st.radio('추이 종류',['날짜별 추이','요일 × 시간대'],horizontal=True,label_visibility='collapsed',key='overview_graph_mode')
-    if mode=='요일 × 시간대':
-        heat_metric=st.selectbox('시간대 분석 지표',['페이지 조회수','구매 건수','구매 금액'],key='heat_metric')
-        weekday_hour_heatmap(cfg,token,start,end,heat_metric)
-    else:
-        a,b=st.columns([1,2],vertical_alignment='bottom')
-        with a:gran=st.segmented_control('묶음 단위',['일별','주별','월별'],default='일별',key='overview_gran')
-        with b:label=st.selectbox('차트에 표시할 항목',['활성 사용자','세션 수','페이지 조회수','구매 건수','구매 금액'],key='overview_plot_metric')
-        metric={'활성 사용자':'activeUsers','세션 수':'sessions','페이지 조회수':'screenPageViews',
-                '구매 건수':'transactions','구매 금액':GROSS_REVENUE}[label]
-        if label in ('구매 건수','구매 금액'):purchase_drill(cfg,token,start,end,gran,metric)
-        else:day_drill(cfg,token,start,end,'overview',gran,metric)
-        st.caption('일별 그래프의 날짜를 클릭하면 00~23시 상세를 확인할 수 있어요.')
-
-
-def purchase_drill(cfg,token,start,end,kind,metric):
-    dim={"일별":"date","주별":"yearWeek","월별":"yearMonth"}[kind]
-    df,raw=safe_query(cfg,token,start,end,[dim],[metric],order_filter(),limit=1100)
-    if df is None or df.empty:return
-    df=df.sort_values(dim).reset_index(drop=True)
-    picked=trend_plot(df,metric,kind,f"purch_plot_{kind}_{metric}_{start}_{end}")
-    if kind!="일별":return
-    choices=pd.to_datetime(df["date"],format="%Y%m%d",errors="coerce").dt.strftime("%Y-%m-%d").tolist()
-    if not choices:return
-    key=f"purchase_day_{start}_{end}"
-    if key not in st.session_state or st.session_state[key] not in choices:st.session_state[key]=choices[-1]
-    if picked:
-        day=pd.to_datetime(picked,format="%Y%m%d",errors="coerce")
-        if pd.notna(day) and day.strftime("%Y-%m-%d") in choices:st.session_state[key]=day.strftime("%Y-%m-%d")
-    chosen=st.selectbox("시간대별 상세 날짜",choices,key=key)
-    h,r=safe_query(cfg,token,chosen,chosen,["hour"],[metric],order_filter(),limit=24)
-    if h is None:return
-    base=pd.DataFrame({"hour":[f"{i:02d}" for i in range(24)]})
-    if h.empty:base[metric]=0
-    else:
-        h["hour"]=h["hour"].astype(str).str.zfill(2)
-        base=base.merge(h[["hour",metric]],on="hour",how="left").fillna(0)
-    fig=go.Figure(go.Bar(x=base["hour"].map(lambda x:x+"시"),y=base[metric],marker_color=TEAL))
-    fig.update_layout(height=205,margin=dict(l=5,r=8,t=8,b=5),xaxis=dict(tickfont=dict(size=10)),
-                      yaxis=dict(showgrid=True,gridcolor="#EDF1F7"),plot_bgcolor="white",paper_bgcolor="white")
-    st.plotly_chart(fig,use_container_width=True,config={"displayModeBar":False})
-
-
-def lounge_visitor_segment_request(start, end, breakdown, page1):
-    """GA4 v1alpha funnel query with a *user* inclusion segment.
-
-    A membership criterion is satisfied by a screen_view carrying the exact
-    page_1Depth value. Unlike a normal runReport event filter, the segment is
-    user scoped. Funnel step 1 counts screen viewers inside that population.
-    This is closer to a GA4 Exploration user segment, but it is not guaranteed
-    to be identical in reporting identity, privacy thresholding, or sampling.
-    """
-    expr={"andGroup":{"expressions":[
-        {"segmentEventFilter":{"eventName":"screen_view"}},
-        {"segmentFilter":{"fieldName":page1,
-                          "stringFilter":{"matchType":"EXACT","value":LOUNGE_TITLE}}}
-    ]}}
-    return {
-        "dateRanges":[{"startDate":str(start),"endDate":str(end)}],
-        "funnel":{"steps":[{"name":"화면 이용",
-            "filterExpression":{"funnelEventFilter":{"eventName":"screen_view"}}}]},
-        "funnelBreakdown":{"breakdownDimension":{"name":breakdown},"limit":"15"},
-        "segments":[{"name":"쇼핑라운지 방문 고객",
-            "userSegment":{"userInclusionCriteria":{"andConditionGroups":[{
-                "conditionScoping":"USER_CRITERIA_WITHIN_SAME_EVENT",
-                "segmentFilterExpression":expr
-            }]}}}],
-        "limit":"250"
-    }
-
-
-def visitor_breakdown(cfg, token, start, end, dim, fields):
-    """Try the GA4 user segment; never replace its result without a scope label."""
-    page1=fields.get('page1')
-    if not page1:
-        return None, None, ('쇼핑라운지 방문 조건인 페이지_1Depth의 API 필드를 '
-                            '메타데이터에서 찾지 못했습니다.')
-    try:
-        response=api(cfg,token,':runFunnelReport',
-                     lounge_visitor_segment_request(start,end,dim,page1), alpha=True)
-        raw=response.get('funnelTable',{})
-        df=frame(raw)
-        if dim not in df.columns or 'activeUsers' not in df.columns:
-            return None, raw, '퍼널 보고서 응답에 고객 분류 또는 활성 사용자 열이 없습니다.'
-        # This funnel has exactly one step. GA4 versions may number it
-        # differently; don't discard valid rows based on the step label.
-        # The report may include a reserved total row; it must not be charted.
-        df=df[~df[dim].fillna('').astype(str).str.startswith('RESERVED_')]
-        df=df[[dim,'activeUsers']].copy()
-        df=df.sort_values('activeUsers',ascending=False).reset_index(drop=True)
-        if df.empty or not bool((df['activeUsers']>0).any()):
-            return None, raw, '방문 고객 세그먼트의 분류별 활성 사용자 값이 없습니다.'
-        return df, raw, None
-    except GAError as exc:
-        return None, None, str(exc)
-
-
-def screen_activity_breakdown(cfg, token, start, end, dim, fields):
-    """Event-scoped activity on a lounge screen, not a user segment."""
-    page1=fields.get('page1')
-    if page1:
-        cond=f_and(f_eq('eventName','screen_view'),f_eq(page1,LOUNGE_TITLE))
-        description='쇼핑라운지 화면 조회 이벤트 기준 (방문자 세그먼트 아님)'
-    else:
-        cond=f_and(f_eq('eventName','screen_view'),shop_filter())
-        description='쇼핑라운지 화면 이름의 조회 이벤트 기준 (방문자 세그먼트 아님)'
-    # Avoid requesting screenPageViews alongside custom dimensions when a
-    # compatible dimension/metric pair has not been confirmed.
-    df,raw=query(cfg,token,start,end,[dim],['activeUsers'],cond,limit=200,sort='activeUsers')
-    return df,raw,description
-
-
 def privacy_aggregate(df, metric, minimum=10):
     """Suppress small demographic cohorts in public dashboard and exports.
 
@@ -1110,334 +744,6 @@ def privacy_aggregate(df, metric, minimum=10):
         df[metric]=pd.to_numeric(df[metric],errors='coerce')
         df.loc[df[metric]<minimum,metric]=float('nan')
     return df
-
-
-def demographic_source_fields(meta,fields):
-    choices=[('KT멤버십 회원 정보','성별','gender'),
-             ('KT멤버십 회원 정보','연령','age')]
-    for scope,kind,key in choices:
-        api=fields.get(key)
-        if api and available_meta(meta,api):
-            yield (scope,kind,api)
-    for kind,field in [('성별','userGender'),('연령','userAgeBracket')]:
-        if available_meta(meta,field):yield ('GA4 추정 인구통계',kind,field)
-
-
-def demographic_breakdown(cfg,token,start,end,meta,fields,filter_,label):
-    """Query visit/purchase cohorts directly; never swap to entire property silently."""
-    options=list(demographic_source_fields(meta,fields))
-    if not options:
-        st.warning('성별/연령 필드를 GA4에서 확인하지 못했어요.');return
-    options_by_source=list(dict.fromkeys(x[0] for x in options))
-    cols=st.columns([1,1])
-    with cols[0]:
-        source=st.selectbox('고객 정보 출처',options_by_source,key=f'v8_demo_src_{label}')
-    with cols[1]:
-        kind=st.selectbox('고객 특성',['성별','연령'],key=f'v8_demo_kind_{label}')
-    dim=next((x[2] for x in options if x[0]==source and x[1]==kind),None)
-    if not dim:
-        st.info('이 출처의 측정기준이 GA4에 등록되어 있지 않아요.');return
-    df,raw=safe_query(cfg,token,start,end,[dim],['activeUsers'],filter_,limit=200,sort='activeUsers')
-    if df is None or df.empty:
-        st.info('이 조합에서는 고객 특성값을 조회할 수 없어요. 상품/이벤트와 측정기준의 호환 여부를 확인해 주세요.');return
-    df=df.rename(columns={dim:kind,'activeUsers':'활성 사용자 수'})
-    vals=df[kind].astype(str).str.strip().str.casefold()
-    known=vals[~vals.isin(['','(not set)','unknown','(other)'])]
-    if kind=='성별' and not known.empty and known.str.fullmatch(r'\d{1,3}(?:대|세)?').mean()>.5:
-        st.error('연령 값이 성별로 매핑되는 오류를 감지하여 표시하지 않습니다.');return
-    if kind=='연령' and not known.empty and known.isin(['male','female','남성','여성','남','여']).mean()>.5:
-        st.error('성별 값이 연령으로 매핑되는 오류를 감지하여 표시하지 않습니다.');return
-    df=privacy_aggregate(df,'활성 사용자 수')
-    shown=df.dropna(subset=['활성 사용자 수']).copy()
-    a,b=st.columns([.85,1.3],gap='large')
-    with a:
-        if not shown.empty:bar(shown,kind,'활성 사용자 수',h=270,n=15)
-        else:st.info('개인정보 보호 기준으로 표시 가능한 집단이 없어요.')
-    with b:table(df,f'ga4_{label}_{source}_{kind}_{start}_{end}',height=275)
-    st.caption(f'{source} · 측정기준 {dim} · 10명 미만 비공개. GA4에서 인구통계가 제한될 수 있습니다.')
-    quality(raw)
-
-
-def scoped_time_chart(cfg,token,start,end,filter_,metrics,key,description):
-    df,raw=safe_query(cfg,token,start,end,['hour'],metrics,filter_,limit=24,show_error=False)
-    if df is None:
-        st.warning('시간대 조회가 지원되지 않거나 GA4 측정항목 조합이 호환되지 않습니다.');return
-    time=pd.DataFrame({'hour':[f'{i:02d}' for i in range(24)]})
-    if df.empty:
-        for m in metrics:time[m]=0
-    else:
-        df['hour']=df['hour'].astype(str).str.zfill(2)
-        time=time.merge(df[['hour']+metrics],on='hour',how='left').fillna(0)
-    fig=go.Figure()
-    for i,field in enumerate(metrics):
-        fig.add_trace(go.Scatter(x=time['hour']+'시',y=time[field],name=field,mode='lines+markers',
-                    marker=dict(color=BLUE if i%2==0 else TEAL)))
-    fig.update_layout(height=300,margin=dict(l=6,r=10,t=12,b=8),
-                      paper_bgcolor='white',plot_bgcolor='white',hovermode='x unified',
-                      legend=dict(orientation='h',y=1.1))
-    st.plotly_chart(fig,use_container_width=True,config={'displayModeBar':False},key=key)
-    if description:st.caption(description)
-    quality(raw)
-
-
-def customers(cfg,token,start,end,fields,meta=None):
-    heading('어떤 고객이 쇼핑라운지를 이용할까요?',
-            'KT멤버십 등록 정보와 GA4 추정 인구통계를 서로 다른 데이터로 표시합니다. 분류되지 않은 고객도 확인할 수 있어요.')
-    if meta is not None:
-        customer_field_mapping_ui(meta,fields)
-    selected=st.radio('고객 구분',['기기','성별','연령','멤버십 등급','로그인 유형','기기별 구매'],
-                      horizontal=True,label_visibility='collapsed',key='v8_customer_select')
-    if selected=='기기별 구매':
-        st.caption('쇼핑라운지 주문완료 화면에 기록된 구매 이벤트 기준 · 운영체제별 구매 거래/수익')
-        df,raw=safe_query(cfg,token,start,end,['operatingSystem'],['transactions',GROSS_REVENUE],
-                          order_filter(),limit=100,sort=GROSS_REVENUE)
-        if df is None or df.empty:return
-        df['operatingSystem']=df['operatingSystem'].replace({'iOS':'아이폰(iOS)','Android':'안드로이드(Android)'})
-        a,b=st.columns([1,1.3],gap='large')
-        with a:bar(df,'operatingSystem','transactions')
-        with b:table(df.rename(columns={'operatingSystem':'기기','transactions':'구매 거래 수',
-                                        GROSS_REVENUE:'구매 수익'}),f'ga4_기기별구매_{start}_{end}')
-        quality(raw);return
-    if selected=='기기':
-        source='기기(운영체제)'
-        dim='operatingSystem'
-    else:
-        options=['KT멤버십 회원 정보','GA4 추정 인구통계'] if selected in ('성별','연령') else ['KT멤버십 회원 정보']
-        source=st.radio('고객 정보 출처',options,horizontal=True,key=f'v8_source_{selected}')
-        if source=='GA4 추정 인구통계':
-            dim='userGender' if selected=='성별' else 'userAgeBracket'
-        else:
-            dim=fields.get({'성별':'gender','연령':'age','멤버십 등급':'grade','로그인 유형':'login'}[selected])
-    if not dim:
-        st.warning(f'{selected}에 해당하는 KT멤버십 고객 정보 필드를 GA4 메타데이터에서 찾지 못했어요. '
-                   '페이지 하단의 데이터 진단에서 실제 측정기준을 확인해 주세요.')
-        return
-    if selected in ('성별','연령') and source=='GA4 추정 인구통계':
-        st.info('Google에서 추정한 인구통계입니다. 미확인 고객과 개인정보 보호 제한으로 회원정보와 분포가 다를 수 있어요.')
-    scope=st.radio('집계 기준',['쇼핑라운지 화면 이용','KT멤버십 전체 속성'],horizontal=True,
-                   key='v8_customer_scope',help='화면 이용은 쇼핑라운지 screen_view 이벤트에 값이 기록된 경우를 집계합니다.')
-    cond=(f_and(f_eq('eventName','screen_view'),shop_filter())
-          if scope=='쇼핑라운지 화면 이용' else None)
-    df,raw=safe_query(cfg,token,start,end,[dim],['activeUsers'],cond,limit=200,sort='activeUsers')
-    if df is None or df.empty:return
-    df=df.rename(columns={dim:selected,'activeUsers':'활성 사용자 수'})
-    if selected=='성별':
-        vals=df[selected].astype(str).str.strip()
-        known=vals[~vals.isin(['','(not set)','unknown','(other)'])]
-        if not known.empty and known.str.fullmatch(r'\d{1,3}(?:대|세)?').mean()>.5:
-            st.error('성별 필드에서 연령 숫자가 반환되어 결과를 표시하지 않습니다. 필드 연결을 확인해 주세요.');return
-    if selected=='연령':
-        vals=df[selected].astype(str).str.casefold().str.strip()
-        known=vals[~vals.isin(['','(not set)','unknown','(other)'])]
-        if not known.empty and known.isin(['남','여','male','female','남성','여성']).mean()>.5:
-            st.error('연령 필드에서 성별이 반환되어 결과를 표시하지 않습니다.');return
-    df=privacy_aggregate(df,'활성 사용자 수')
-    left,right=st.columns([1,1.3],gap='large')
-    numeric=df[df['활성 사용자 수'].notna()].copy()
-    with left:
-        if numeric.empty: st.info('개인정보 보호 기준에 따라 표시 가능한 분류가 없어요.')
-        else:bar(numeric,selected,'활성 사용자 수',h=330)
-    with right:table(df,f'ga4_{selected}_{source}_{start}_{end}',height=315)
-    st.caption(f'측정기준: {dim} · 범위: {scope}. 10명 미만의 세분화 수치는 공개 대시보드에서 숨깁니다. '
-               '분류별 고유 사용자 수 합계는 기간 전체 고유 사용자 수와 다를 수 있습니다.')
-    quality(raw)
-
-
-def click_category(event_page,event_area,event_label):
-    """Classify only when event tags contain identifiable placement words."""
-    s=' '.join([str(x) for x in (event_area,event_label,event_page)]).casefold()
-    if any(k in s for k in ('퀵버튼','퀵 버튼','퀵메뉴','quick','바로가기')):return '퀵버튼·바로가기'
-    if any(k in s for k in ('배너','banner','bnr')):return '배너'
-    if any(k in s for k in ('하단','바텀','bottom','footer','하단메뉴','gnb')):return '하단 메뉴'
-    if any(k in s for k in ('팝업','popup','pop-up')):return '팝업'
-    if any(k in s for k in ('상단메뉴','상단 메뉴','top menu')):return '상단 메뉴'
-    if any(k in s for k in ('탭','tab','메뉴')):return '기타 메뉴'
-    return '유형 미분류'
-
-
-def click_reports(cfg,token,start,end,fields):
-    if not fields.get('evt_label'):
-        st.warning('이벤트_라벨 맞춤 측정기준을 찾지 못해 앱 내 쇼핑 관련 클릭 경로를 구분할 수 없어요.')
-        return None,None,None
-    dims=[(k,fields.get(k)) for k in ('evt_page','evt_area','evt_label') if fields.get(k)]
-    columns=[val for key,val in dims]
-    filt=f_and(f_eq('eventName','click_event'),f_eq('sessionDefaultChannelGroup','Direct'),
-               f_regex(fields['evt_label'],r'.*(쇼핑|shopping).*'))
-    df,raw=safe_query(cfg,token,start,end,columns,['eventCount'],filt,limit=10000,sort='eventCount')
-    if df is None or df.empty:return df,raw,filt
-    for key,api_name in dims:
-        df[key]=df[api_name].fillna('').astype(str)
-    for key in ('evt_page','evt_area','evt_label'):
-        if key not in df:df[key]=''
-    df['유형']=df.apply(lambda row:click_category(row['evt_page'],row['evt_area'],row['evt_label']),axis=1)
-    df['경로명']=df.apply(lambda r:' · '.join(v for v in [r['evt_page'],r['evt_area'],r['evt_label']]
-                                        if v and not empty_label(v)),axis=1)
-    df['경로명']=df['경로명'].replace('', '라벨 확인 필요')
-    return df,raw,filt
-
-
-def hourly_dashboard(cfg,token,start,end,fields):
-    heading('시간대별 쇼핑라운지 방문 고객·세션·구매',
-            '같은 시간에 방문한 고객 수와 세션 수를 나란히 보고, 구매 건수·금액을 함께 비교해요.')
-    visit_filter=f_and(shop_filter(),f_eq('eventName','screen_view'))
-    left,right=st.columns(2)
-    with left:
-        metric=st.radio('방문 지표',['활성 사용자','세션 수'],horizontal=True,key='v8_hour_traffic')
-        visit_metric='activeUsers' if metric=='활성 사용자' else 'sessions'
-        df,raw=safe_query(cfg,token,start,end,['hour'],[visit_metric],visit_filter,limit=24)
-        if df is not None:
-            chart_24hours(df,visit_metric,metric,'v8_visit_hour')
-            quality(raw)
-    with right:
-        metric=st.radio('구매 지표',['구매 건수','구매 금액'],horizontal=True,key='v8_hour_purchase')
-        purchase_metric='transactions' if metric=='구매 건수' else GROSS_REVENUE
-        df,raw=safe_query(cfg,token,start,end,['hour'],[purchase_metric],order_filter(),limit=24)
-        if df is not None:
-            chart_24hours(df,purchase_metric,metric,'v8_purchase_hour')
-            quality(raw)
-    st.caption('방문은 쇼핑라운지 screen_view 이벤트, 구매는 주문완료 화면의 purchase 이벤트 기준입니다. '
-               '서로 다른 시간대의 고객 수는 중복될 수 있으므로 24시간 합계를 전체 고유 고객 수로 해석하면 안 됩니다.')
-    with st.expander('고객 수와 세션 수를 한 그래프에서 비교',expanded=False):
-        visit,_=safe_query(cfg,token,start,end,['hour'],['activeUsers','sessions'],visit_filter,
-                           limit=24,show_error=False)
-        if visit is not None:
-            fig=go.Figure()
-            if not visit.empty:
-                visit['hour']=visit['hour'].astype(str).str.zfill(2)
-                visit=visit.sort_values('hour')
-                for m,label,color in [('activeUsers','고객 수',BLUE),('sessions','세션 수',TEAL)]:
-                    fig.add_trace(go.Scatter(x=visit['hour']+'시',y=visit[m],name=label,
-                                             mode='lines+markers',line=dict(color=color)))
-                fig.update_layout(height=290,hovermode='x unified',margin=dict(l=8,r=8,t=18,b=8))
-                st.plotly_chart(fig,use_container_width=True,key='v8_hour_double')
-            else:st.info('선택 기간 데이터가 없습니다.')
-    with st.expander('요일 × 시간대별 방문 패턴',expanded=False):
-        kind=st.radio('요일별 지표',['방문 고객 수','방문 세션 수'],horizontal=True,key='v8_weekhour_metric')
-        chosen='activeUsers' if kind=='방문 고객 수' else 'sessions'
-        w,wr=safe_query(cfg,token,start,end,['dayOfWeek','hour'],[chosen],visit_filter,
-                        limit=300,show_error=False)
-        if w is None:
-            st.warning('요일×시간대 조합을 현재 GA4 API에서 조회하지 못했습니다.')
-        elif w.empty:
-            st.info('요일×시간대 기록이 없습니다.')
-        else:
-            w['d']=pd.to_numeric(w['dayOfWeek'],errors='coerce')
-            w['h']=pd.to_numeric(w['hour'],errors='coerce')
-            matrix=[[w.loc[(w['d']==day)&(w['h']==hh),chosen].sum() for hh in range(24)]
-                    for day in [1,2,3,4,5,6,0]]
-            fig=go.Figure(go.Heatmap(z=matrix,x=[f'{h:02d}시' for h in range(24)],
-                y=['월','화','수','목','금','토','일'],colorscale='Blues'))
-            fig.update_layout(height=315,margin=dict(l=5,r=5,t=8,b=7),
-                              yaxis=dict(autorange='reversed'))
-            st.plotly_chart(fig,use_container_width=True,key='v8_weekday_heatmap')
-            st.caption('요일·시간 단위 집계값입니다. 여러 요일/시간의 고유 고객 수를 합쳐 '
-                       '전체 방문 고객 수로 해석하면 안 됩니다.')
-            quality(wr)
-    with st.expander('특정 날짜의 시간대별 실적 보기',expanded=False):
-        day=st.date_input('분석할 날짜',value=end,min_value=start,max_value=end,key='v8_hour_day')
-        a,b=st.columns(2)
-        with a:
-            d,_=safe_query(cfg,token,day,day,['hour'],['activeUsers','sessions'],visit_filter,limit=24)
-            if d is not None and not d.empty:
-                chart_24hours(d,'activeUsers','방문 고객 수','v8_hour_day_visit')
-        with b:
-            d,_=safe_query(cfg,token,day,day,['hour'],['transactions',GROSS_REVENUE],order_filter(),limit=24)
-            if d is not None and not d.empty:
-                chart_24hours(d,'transactions','구매 건수','v8_hour_day_purchase')
-    with st.expander('KT멤버십 앱 쇼핑 관련 클릭의 시간대',expanded=False):
-        label=fields.get('evt_label')
-        if not label:st.warning('이벤트_라벨 필드가 없어 클릭 시간대를 조회할 수 없습니다.')
-        else:
-            filt=f_and(f_eq('eventName','click_event'),
-                       f_eq('sessionDefaultChannelGroup','Direct'),
-                       f_regex(label,r'.*(쇼핑|shopping).*'))
-            d,raw=safe_query(cfg,token,start,end,['hour'],['eventCount'],filt,limit=24)
-            if d is not None:chart_24hours(d,'eventCount','쇼핑 관련 클릭 수','v8_hour_click')
-            st.info('이 그래프는 KT멤버십 앱의 쇼핑 관련 클릭 시각이지 쇼핑라운지 진입 완료 시각이 아닙니다. '
-                    '온사이트 메인배너·팝업·GNB 클릭 분석은 요청대로 제외했습니다.')
-
-
-def chart_24hours(df,metric,title,key):
-    full=pd.DataFrame({'hour':[f'{x:02d}' for x in range(24)]})
-    if df is not None and not df.empty:
-        sample=df.copy()
-        sample['hour']=sample['hour'].astype(str).str.zfill(2)
-        full=full.merge(sample[['hour',metric]],on='hour',how='left')
-        full[metric]=full[metric].fillna(0)
-    else:full[metric]=0
-    fig=go.Figure(go.Bar(x=full['hour']+'시',y=full[metric],marker_color=TEAL,
-                          hovertemplate='%{x}: %{y:,.0f}<extra></extra>'))
-    fig.update_layout(height=260,margin=dict(l=6,r=8,t=10,b=10),
-                      title=dict(text=title,font=dict(size=13)),
-                      plot_bgcolor='white',paper_bgcolor='white')
-    st.plotly_chart(fig,use_container_width=True,key=key)
-
-
-def channels(cfg,token,start,end,fields):
-    heading('고객은 어디에서 들어오고 무엇을 클릭할까요?',
-            'KT멤버십 앱 내 쇼핑 관련 클릭 경로와 GA4 세션 유입 채널을 구분해 보여드려요.')
-    mode=st.radio('유입 보고서',['시간대별 방문·구매','KT멤버십 앱 쇼핑 관련 클릭','세션 유입 채널'],
-                  horizontal=True,label_visibility='collapsed',key='v8_acquisition')
-    if mode=='시간대별 방문·구매':
-        hourly_dashboard(cfg,token,start,end,fields)
-        return
-    if mode=='세션 유입 채널':
-        df,raw=safe_query(cfg,token,start,end,['sessionDefaultChannelGroup','sessionSourceMedium'],
-                          ['screenPageViews','activeUsers'],shop_filter(),limit=1000,sort='screenPageViews')
-        if df is None or df.empty:return
-        grouped=df.groupby('sessionDefaultChannelGroup',as_index=False)['screenPageViews'].sum()
-        grouped=grouped.sort_values('screenPageViews',ascending=False)
-        left,right=st.columns([.85,1.3])
-        with left:bar(grouped,'sessionDefaultChannelGroup','screenPageViews',h=330,n=12)
-        with right:table(df.rename(columns={'sessionDefaultChannelGroup':'유입 채널','sessionSourceMedium':'소스 / 매체',
-                                            'screenPageViews':'페이지 조회수','activeUsers':'이용 고객 수'}),
-                          f'ga4_유입채널_{start}_{end}',height=320)
-        st.info('**Direct는 곧 KT멤버십 앱 유입이 아니며**, Unassigned를 MMS라고 단정할 수도 없어요. 별도 추적값이 필요합니다.')
-        quality(raw)
-        return
-    df,raw,base_filter=click_reports(cfg,token,start,end,fields)
-    if df is None or df.empty:
-        st.info('선택 기간에 쇼핑 관련 클릭 이벤트를 조회하지 못했어요.')
-        return
-    if raw and raw.get('rowCount',0)>len(df):
-        st.warning('클릭 경로가 많아 일부 행만 조회됐어요. 이 순위는 전체 경로 순위가 아닐 수 있습니다.')
-    total=int(df['eventCount'].sum())
-    st.caption(f"조회된 쇼핑 관련 클릭 이벤트 합계 **{total:,}회** · 클릭 수 기준, 방문 완료 기준 아님")
-    tab=st.radio('순위 유형',['영역별 순위','개별 메뉴·배너 순위'],horizontal=True,
-                 label_visibility='collapsed',key='v6_click_group')
-    if tab=='영역별 순위':
-        grouped=(df.groupby('유형',as_index=False)['eventCount'].sum()
-                 .sort_values('eventCount',ascending=False).reset_index(drop=True))
-        grouped['클릭 비중 (%)']=(grouped['eventCount']/total*100).round(1) if total else 0
-        col1,col2=st.columns([1,1.28],gap='large')
-        with col1:bar(grouped,'유형','eventCount',h=325,n=10)
-        with col2:table(grouped.rename(columns={'유형':'클릭 영역','eventCount':'클릭 수'}),
-                        f'ga4_KT앱클릭_영역순위_{start}_{end}',height=320)
-        st.caption('클릭 위치가 이벤트 태그에 기록된 경우에만 자동 분류해요. 「유형 미분류」는 임의로 메인배너·메뉴로 분류하지 않았습니다.')
-    else:
-        df=df.sort_values('eventCount',ascending=False).reset_index(drop=True)
-        left,right=st.columns([1,1.35],gap='large')
-        with left:bar(df,'경로명','eventCount',h=355,n=12)
-        with right:
-            show=df[['유형','evt_page','evt_area','evt_label','eventCount']].rename(
-                columns={'유형':'클릭 영역','evt_page':'이벤트 페이지','evt_area':'이벤트 위치',
-                         'evt_label':'이벤트 라벨','eventCount':'클릭 수'})
-            table(show.head(300),f'ga4_KT앱클릭_개별순위_{start}_{end}',height=345)
-        with st.expander('특정 메뉴·배너 선택 → 일별·시간대별 클릭',expanded=False):
-            choices=df.head(250).index.to_list()
-            if choices:
-                ix=st.selectbox('분석할 클릭 경로',choices,
-                    format_func=lambda n:f"{str(df.loc[n,'경로명'])[:90]} · {int(df.loc[n,'eventCount']):,}회",
-                    key='v6_click_selected')
-                r=df.loc[ix]
-                detail=base_filter
-                for key in ('evt_page','evt_area','evt_label'):
-                    if fields.get(key):detail=f_and(detail,f_eq(fields[key],str(r[key])))
-                date_hour_detail(cfg,token,start,end,'eventCount',detail,
-                                 f'click_{ix}_{hashlib.md5(str(r["경로명"]).encode()).hexdigest()[:10]}',
-                                 '이 데이터는 클릭 기록이며 쇼핑라운지 방문 완료나 구매 여부는 나타내지 않습니다.')
-    st.caption('집계 기준: GA4 click_event · Direct · 이벤트 라벨에 쇼핑/shopping 포함. 다른 쇼핑 관련 링크가 일부 포함될 수 있어요.')
-    quality(raw)
 
 
 def page_class(title):
@@ -1455,156 +761,10 @@ def page_data(cfg,token,start,end):
     return df,raw
 
 
-def pages(cfg,token,start,end):
-    heading('고객이 가장 많이 이용한 화면은?',
-            '쇼핑라운지 화면을 유형별로 묶고, 실제 화면별 조회수와 활성 이용자를 확인합니다.')
-    df,raw=page_data(cfg,token,start,end)
-    if df is None or df.empty:return
-    grouped=df.groupby('페이지 유형',as_index=False)['screenPageViews'].sum().sort_values('screenPageViews',ascending=False)
-    a,b=st.columns([.85,1.4],gap='large')
-    with a:bar(grouped,'페이지 유형','screenPageViews',h=345)
-    with b:
-        phrase=st.text_input('화면 검색',placeholder='예: 메인, 쿠폰, 장바구니',key='v6_page_search')
-        d=df.copy()
-        if phrase:d=d[d['unifiedScreenName'].astype(str).str.contains(re.escape(phrase),case=False,na=False)]
-        show=d.rename(columns={'unifiedScreenName':'화면 이름','screenPageViews':'조회수',
-                               'activeUsers':'이용 고객 수'})
-        table(show[['페이지 유형','화면 이름','조회수','이용 고객 수']].head(250),
-              f'ga4_페이지순위_{start}_{end}',height=335)
-    with st.expander('화면 선택 → 일별·시간대별 조회',expanded=False):
-        if not d.empty:
-            name=st.selectbox('보고 싶은 화면',d['unifiedScreenName'].head(300).astype(str).tolist(),key='v6_page_selected')
-            date_hour_detail(cfg,token,start,end,'screenPageViews',f_eq('unifiedScreenName',name),
-                             'singlepage_'+hashlib.md5(name.encode()).hexdigest()[:9],
-                             '화면 조회 이벤트 기준입니다. 페이지 사이의 실제 이동 순서는 의미하지 않습니다.')
-    quality(raw)
-
-
 def promotion_id(title):
     s=str(title)
     found=re.search(r">기획전>(\d{4,})",s)
     return found.group(1) if found else ""
-
-
-def promo_purchase_if_tagged(cfg,token,start,end,promo_id_value,meta):
-    """Only count purchases explicitly tagged with this promotion ID."""
-    if not promo_id_value or meta is None:return None
-    candidates=['promotionId']
-    candidates += [d['apiName'] for d in custom_dimensions(meta)
-                   if any(v in canonical(d.get('uiName','')+' '+d.get('apiName',''))
-                          for v in ('기획전코드','기획전id','promotionid','exhibitionid'))]
-    for field in dict.fromkeys(candidates):
-        if not available_meta(meta,field):continue
-        df,raw=safe_query(cfg,token,start,end,[],['transactions',GROSS_REVENUE],
-                          f_and(order_filter(),f_eq(field,promo_id_value)),show_error=False)
-        if df is None or df.empty:continue
-        transaction=one(df,'transactions')
-        revenue=one(df,GROSS_REVENUE)
-        if transaction is not None and transaction>0:
-            return transaction,revenue,field
-    return None
-
-
-def promotions(cfg,token,start,end,fields=None,meta=None):
-    heading('어떤 기획전이 가장 많은 관심을 받았을까요?',
-            '기획전별 조회수와 이용 고객 수를 각각 비교할 수 있어요. 실제 구매 귀속 매출은 별도 태깅이 필요합니다.')
-    df,raw=page_data(cfg,token,start,end)
-    if df is None or df.empty:return
-    p=df[df['페이지 유형']=='기획전'].copy()
-    if p.empty:st.info('해당 기간의 기획전 페이지 기록이 없습니다.');return
-    p['기획전 ID']=p['unifiedScreenName'].map(promotion_id)
-    rank=st.segmented_control('순위 기준',['조회수','이용 고객 수','조회수 급상승'],default='조회수',key='v6_promo_rank')
-    key='screenPageViews' if rank!='이용 고객 수' else 'activeUsers'
-    if rank=='조회수 급상승':
-        ps,pe=st.session_state.get('ga4_compare_dates_v6',previous_period(start,end))
-        before,_=page_data(cfg,token,ps,pe)
-        if before is not None and not before.empty:
-            old=before.set_index('unifiedScreenName')['screenPageViews'].to_dict()
-            p['비교 기간 조회수']=p['unifiedScreenName'].map(old).fillna(0)
-            p['조회수 증감(%)']=p.apply(lambda r:
-                round((r['screenPageViews']-r['비교 기간 조회수'])/r['비교 기간 조회수']*100,1)
-                if r['비교 기간 조회수']>=50 else None,axis=1)
-            p=p[p['조회수 증감(%)'].notna()].copy()
-            if p.empty:st.info('비교 기간 조회수 50회 이상인 기획전이 없어 급상승 순위를 만들 수 없어요.');return
-            key='조회수 증감(%)'
-        else:st.warning('비교 기간 기획전 데이터를 확인할 수 없습니다.');return
-    p=p.sort_values(key,ascending=False).reset_index(drop=True)
-    p['선택 기간 일평균 조회수']=(p['screenPageViews']/max(1,(end-start).days+1)).round(1)
-    p['기획전']=p.apply(lambda row:'기획전 '+str(row['기획전 ID'] or 'ID 미확인'),axis=1)
-    a,b=st.columns([.85,1.4],gap='large')
-    with a:bar(p,'기획전',key,h=355,n=12)
-    with b:
-        show_fields=['기획전 ID','unifiedScreenName','screenPageViews','activeUsers','선택 기간 일평균 조회수']
-        if rank=='조회수 급상승':show_fields+=['비교 기간 조회수','조회수 증감(%)']
-        d=p[show_fields].rename(columns={'unifiedScreenName':'기획전 화면명',
-                                      'screenPageViews':'조회수','activeUsers':'이용 고객 수'})
-        table(d.head(200),f'ga4_기획전_{rank}_{start}_{end}',height=345)
-    st.caption('일평균은 선택 기간의 달력 일수로 나눈 값이며 기획전 **실제 운영일수**는 아닙니다. 급상승 순위는 비교 기간 조회 50회 이상인 기획전만 계산해 극단적인 변화율을 줄였어요.')
-    with st.expander('조회 발생일당 평균도 비교하기',expanded=False):
-        if st.checkbox('기획전 조회 발생일별 평균 계산',key='v6_promo_active_days'):
-            detail,detail_raw=safe_query(cfg,token,start,end,['unifiedScreenName','date'],
-                ['screenPageViews'],f_and(shop_filter(),f_contains('unifiedScreenName','>기획전>')),
-                limit=20000,show_error=False)
-            if detail is not None and not detail.empty:
-                days=detail.groupby('unifiedScreenName')['date'].nunique()
-                rows=p[['기획전 ID','unifiedScreenName','screenPageViews']].copy()
-                rows['조회 발생일 수']=rows['unifiedScreenName'].map(days)
-                rows['조회 발생일당 평균']=rows.apply(lambda r:round(r['screenPageViews']/r['조회 발생일 수'],1)
-                    if pd.notna(r['조회 발생일 수']) and r['조회 발생일 수']>0 else None,axis=1)
-                table(rows.rename(columns={'unifiedScreenName':'기획전 화면명','screenPageViews':'조회수'}).head(100),
-                    f'ga4_기획전_조회발생일_{start}_{end}',height=285)
-                st.caption('조회 발생일은 실제 기획전 운영일이 아닙니다. 그날 조회 데이터가 있었다는 뜻이에요.')
-                quality(detail_raw)
-            else:st.info('날짜별 상세 조회가 가능하지 않습니다.')
-    with st.expander('기획전 하나 선택 → 일별·시간대별 조회',expanded=False):
-        names=p['unifiedScreenName'].astype(str).head(200).tolist()
-        if names:
-            choice=st.selectbox('기획전',names,format_func=lambda s:
-                                '기획전 '+(promotion_id(s) or '화면')+' · '+s[-55:],key='v6_promo_selected')
-            date_hour_detail(cfg,token,start,end,'screenPageViews',
-                             f_eq('unifiedScreenName',choice),
-                             'promo_'+hashlib.md5(choice.encode()).hexdigest()[:9])
-    st.markdown('#### 선택 기획전 종합 분석')
-    choices=p['unifiedScreenName'].astype(str).head(200).tolist()
-    if choices:
-        selected=st.selectbox('기획전 선택',choices,format_func=lambda name:
-            '기획전 '+(promotion_id(name) or '코드 미확인')+' · '+name[-38:],key='v8_promo_choice')
-        promo_cond=f_and(f_eq('eventName','screen_view'),f_eq('unifiedScreenName',selected))
-        promo_id_value=promotion_id(selected)
-        st.caption('방문은 선택한 기획전 화면의 screen_view 이벤트 기준입니다.')
-        a,b=st.columns(2)
-        with a:
-            d,_=safe_query(cfg,token,start,end,[],['activeUsers','screenPageViews'],
-                            promo_cond,show_error=False)
-            count=one(d,'activeUsers')
-            st.metric('기획전 방문 활성 사용자',f'{count:,.0f}명' if count is not None and count>=10 else ('비공개(10명 미만)' if count is not None else '조회 불가'))
-        with b:
-            d,_=safe_query(cfg,token,start,end,[],['screenPageViews'],promo_cond,show_error=False)
-            count=one(d,'screenPageViews')
-            st.metric('기획전 화면 조회수',f'{count:,.0f}회' if count is not None else '조회 불가')
-        with st.expander('기획전 방문 고객의 성별·연령',expanded=False):
-            if meta is not None and fields is not None:
-                demographic_breakdown(cfg,token,start,end,meta,fields,promo_cond,
-                                       f'promotion_{promo_id_value}')
-            else:st.info('고객 필드 정보를 불러오지 못했어요.')
-        with st.expander('기획전 시간대별 유입',expanded=False):
-            d,_=safe_query(cfg,token,start,end,['hour'],['activeUsers'],promo_cond,limit=24)
-            if d is not None:chart_24hours(d,'activeUsers','시간대별 기획전 방문 고객',
-                                          f'v8_promo_hour_{promo_id_value}')
-        with st.expander('기획전 연결 구매 건수·수익 (수집 여부 확인)',expanded=False):
-            st.caption('기획전 방문 이후 모든 주문을 자동으로 해당 기획전 매출로 간주하지 않습니다. '
-                       '구매 이벤트 자체에 기획전 식별값이 있는 경우에만 표시합니다.')
-            result=promo_purchase_if_tagged(cfg,token,start,end,promo_id_value,meta)
-            if result is None:
-                st.info('선택 기획전 ID와 구매를 연결하는 기록을 찾지 못했어요. '
-                        '기획전별 구매 금액은 현재 확인 불가이며 전체 구매 금액으로 대체하지 않습니다.')
-            else:
-                tx,rev,field=result
-                c1,c2=st.columns(2)
-                with c1:st.metric('해당 ID가 기록된 구매 거래',f'{tx:,.0f}건')
-                with c2:st.metric('해당 ID가 기록된 구매 수익',krw(rev))
-                st.caption('연결 기준: '+field+' · 기록된 주문만 포함하며 기획전의 최종 기여 매출과 다를 수 있습니다.')
-    quality(raw)
 
 
 def shop_item_ids(cfg,token,start,end):
@@ -1673,287 +833,6 @@ def merged_product_catalog(cfg,token,start,end):
     return result.reset_index(drop=True),truncated
 
 
-def products(cfg,token,start,end,fields=None,meta=None):
-    heading('상품 상세 방문자와 구매자는 어떻게 다를까요?',
-            '전체 상품 요약과 상품별 고객 성별·연령을 제공합니다. 미수집 상품은 목록에 나타나지 않을 수 있습니다.')
-    st.info('상품 등록 DB가 연결되지 않았으므로 **GA4에서 식별 가능한 상품**만 표시합니다. '
-            '조회·구매가 모두 0건인 미관측 등록 상품은 확인할 수 없습니다.')
-    df,truncated=merged_product_catalog(cfg,token,start,end)
-    if df is None or df.empty:
-        st.info('선택 기간에 확인할 수 있는 상품이 없습니다.');return
-    a,b,c=st.columns(3)
-    with a:st.metric('GA4 식별 상품',f'{len(df):,}개')
-    with b:st.metric('쇼핑라운지 상세 화면 식별 상품',f'{df["상세 화면 조회수"].notna().sum():,}개')
-    with c:st.metric('전체 속성 구매 수량 기록 상품',f'{(df["전체 속성 구매 수량"].fillna(0)>0).sum():,}개')
-    if truncated:st.warning('상품 이벤트 결과가 많아 상위 30,000행까지만 조회했습니다. 일부 상품이 빠질 수 있어요.')
-    view=st.radio('상품 목록',['쇼핑라운지 상세 화면 식별','GA4 식별 상품 전체'],
-                  horizontal=True,key='v8_item_scope')
-    filtered=df.copy()
-    if view=='쇼핑라운지 상세 화면 식별':
-        filtered=filtered[filtered['상세 화면 조회수'].notna()].copy()
-    text_query=st.text_input('상품명 또는 상품 ID로 검색',placeholder='상품명 / 상품코드',key='v8_item_search')
-    if text_query:
-        filtered=filtered[(filtered['상품명'].astype(str).str.contains(re.escape(text_query),case=False,na=False)) |
-                          (filtered['상품 ID'].astype(str).str.contains(re.escape(text_query),case=False,na=False))]
-    col1,col2=st.columns([.95,1.5],gap='large')
-    with col1:
-        rank_col=st.selectbox('순위 기준',['상세 화면 조회수','전체 속성 상품 조회 수량',
-                                    '전체 속성 구매 수량','전체 속성 상품 수익'],key='v8_item_rank')
-        ranked=filtered.dropna(subset=[rank_col]).sort_values(rank_col,ascending=False)
-        if not ranked.empty:
-            top=ranked.head(10).copy()
-            top['상품 표시']=top.apply(lambda x:(str(x['상품명'])[:18] if str(x['상품명'])!='(상품명 미수집)'
-                                           else str(x['상품 ID'])),axis=1)
-            bar(top,'상품 표시',rank_col,h=365,n=10)
-    with col2:
-        cols=['상품 ID','상품명','식별 출처','상세 화면 조회수',
-              '전체 속성 상품 조회 수량','전체 속성 구매 수량','전체 속성 상품 수익']
-        table(filtered[cols].head(400),f'ga4_상품_요약_{start}_{end}',height=350)
-    st.caption('상세 화면 조회수는 쇼핑라운지 화면 기준입니다. 나머지 상품 수량·수익은 KT멤버십 '
-               '전체 속성 상품 이벤트 기준으로, 쇼핑라운지 단독 판매 실적이 아닙니다. '
-               '화면별 고객 수 합계는 동일 고객 중복 가능성이 있어 통합 고객 수로 쓰지 않았습니다.')
-    with st.expander('전체 상품 · 상세 방문 고객과 구매 고객 성별/연령 비교',expanded=False):
-        if meta is None or fields is None:
-            st.warning('현재 GA4 고객 필드 정보가 없어 분석할 수 없습니다.')
-        else:
-            visitor_scope=st.radio('전체 상품 상세 조회 기준',
-                ['쇼핑라운지 화면 기록','KT멤버십 전체 속성'],
-                horizontal=True,key='v8_allproduct_visitor_scope')
-            all_view=f_eq('eventName','view_item')
-            if visitor_scope=='쇼핑라운지 화면 기록':
-                all_view=f_and(all_view,shop_filter())
-            st.caption('상세 방문 고객: '+visitor_scope+'의 view_item 이벤트. '
-                       '구매 고객: 쇼핑라운지 주문완료 화면 purchase 이벤트.')
-            t1,t2=st.tabs(['전체 상품 상세 방문 고객','전체 상품 구매 고객'])
-            with t1:
-                demographic_breakdown(cfg,token,start,end,meta,fields,all_view,'all_product_view')
-            with t2:
-                demographic_breakdown(cfg,token,start,end,meta,fields,order_filter(),'all_product_buy')
-            st.caption('두 집계는 이벤트 범위가 다르고 구매 이벤트에 itemId가 없을 수도 있습니다. '
-                       '동일한 분모의 상품 전환율로 바로 나누지 않습니다.')
-    if filtered.empty:return
-    options=filtered['상품 ID'].astype(str).tolist()
-    selection=st.selectbox('개별 상품 선택',options,
-        format_func=lambda ident: f"{str(filtered.loc[filtered['상품 ID'].astype(str)==ident,'상품명'].iloc[0])[:65]} · {ident}",
-        key='v8_product_choice')
-    if not selection:return
-    st.markdown('#### 선택 상품 상세 분석')
-    id_cond=f_eq('itemId',selection)
-    view_cond=f_and(id_cond,f_eq('eventName','view_item'))
-    purchase_cond=f_and(id_cond,order_filter())
-    st.caption('**상품 ID별 이벤트 조회** · 상세 방문(view_item)과 주문완료 화면 구매(purchase)를 '
-               '서로 다른 조건으로 조회합니다.')
-    t1,t2=st.columns(2)
-    with t1:
-        view_df,view_raw=safe_query(cfg,token,start,end,[],['activeUsers','eventCount'],
-                                    view_cond,show_error=False)
-        count=one(view_df,'activeUsers')
-        st.metric('상품 상세 방문 활성 사용자 (전체 속성 view_item)',
-                  f'{count:,.0f}명' if count is not None and count>=10 else ('비공개(10명 미만)' if count is not None else '조회 불가'))
-    with t2:
-        purchase_df,purchase_raw=safe_query(cfg,token,start,end,[],['activeUsers','transactions'],
-                                            purchase_cond,show_error=False)
-        purchase_count=one(purchase_df,'activeUsers')
-        st.metric('해당 상품의 주문완료 화면 구매 활성 사용자',
-                  f'{purchase_count:,.0f}명' if purchase_count is not None and purchase_count>=10 else ('비공개(10명 미만)' if purchase_count is not None else '조회 불가'))
-    st.caption('상품 view_item 이벤트 자체에는 쇼핑라운지 진입 경로가 반드시 기록되는 것은 아닙니다. '
-               '구매 고객 수는 itemId + 쇼핑라운지 주문완료 화면 필터가 호환될 때만 표시됩니다.')
-    if meta is None or fields is None:
-        st.warning('고객 성별·연령 분석에 필요한 필드 정보가 없습니다.');return
-    source=st.radio('고객 비교 기준',['KT멤버십 회원 정보','GA4 추정 인구통계'],
-                    horizontal=True,key='v8_product_customer_source')
-    kind=st.radio('고객 특성',['성별','연령'],horizontal=True,key='v8_product_customer_kind')
-    dim=(fields.get('gender' if kind=='성별' else 'age') if source=='KT멤버십 회원 정보'
-         else 'userGender' if kind=='성별' else 'userAgeBracket')
-    if not dim or not available_meta(meta,dim):
-        st.warning(f'{source} {kind} 필드가 GA4 메타데이터에 없습니다. 값은 다른 항목으로 대체하지 않아요.')
-        return
-    p1,p2=st.columns(2,gap='large')
-    for pane,title,cond in [(p1,'상품 상세 방문 고객',view_cond),(p2,'주문완료 구매 고객',purchase_cond)]:
-        with pane:
-            st.markdown(f'**{title} · {source} {kind}**')
-            result,raw=safe_query(cfg,token,start,end,[dim],['activeUsers'],cond,
-                                  limit=100,show_error=False)
-            if result is None:
-                st.warning('이벤트와 고객 측정기준을 함께 조회할 수 없어요. (GA4 API 호환성 확인 필요)')
-                continue
-            if result.empty:
-                st.info('해당 상품/고객 정보가 집계되지 않았어요. 0명으로 단정하지 않습니다.')
-                continue
-            result=result.rename(columns={dim:kind,'activeUsers':'이용 고객 수'})
-            if kind=='성별':
-                valid=result[kind].astype(str).str.strip()
-                known=valid[~valid.isin(['','(not set)','unknown','(other)'])]
-                if not known.empty and known.str.fullmatch(r'\d{1,3}(?:대|세)?').mean()>.5:
-                    st.error('연령 값이 성별로 연결되어 결과를 숨겼습니다.');continue
-            result=privacy_aggregate(result,'이용 고객 수')
-            public=result.dropna(subset=['이용 고객 수'])
-            if not public.empty:bar(public,kind,'이용 고객 수',h=260,n=10)
-            table(result,f'ga4_상품_{selection}_{title}_{source}_{kind}_{start}_{end}',height=235)
-            quality(raw)
-    st.caption('공개 화면의 작은 고객 집단(10명 미만)은 비공개 처리합니다. GA4 추정 인구통계는 '
-               '정보가 없는 사용자가 많거나 임계값이 적용될 수 있습니다.')
-
-
-def product_detail(cfg,token,start,end,df):
-    if df.empty or 'itemId' not in df:return
-    with st.expander('상품 선택 → 일별·시간대별 상세 (전체 속성)',expanded=False):
-        names={str(r['itemId']):str(r['itemName']) for _,r in df.head(400).iterrows()}
-        ids=list(names)
-        if not ids:return
-        chosen=st.selectbox('상품',ids,format_func=lambda x:names[x][:60]+' · '+x,key='v6_product_detail')
-        title=st.segmented_control('상세 측정 항목',['조회 수량','결제 진행 수량','구매 수량','상품 수익'],default='구매 수량')
-        metric={'조회 수량':'itemsViewed','결제 진행 수량':'itemsCheckedOut',
-                '구매 수량':'itemsPurchased','상품 수익':'itemRevenue'}[title]
-        date_hour_detail(cfg,token,start,end,metric,f_eq('itemId',chosen),
-                         f'item_{chosen}_{metric}',
-                         '상품 ID 일치 기준 KT멤버십 전체 속성 이벤트입니다. 쇼핑라운지 단독 구매 전환율이 아닙니다.')
-
-
-def purchase_actions(cfg,token,start,end,fields):
-    heading('어떤 쿠폰이 많이 사용되고, 구매까지 이어졌을까요?',
-            '쿠폰 발급 수가 아니라 주문완료 화면에서 쿠폰이 기록된 거래 수와 구매 수익을 보여드려요.')
-    mode=st.radio('구매 분석',['쿠폰 순위','구매 전환 흐름','고객 등급별 구매'],horizontal=True,
-                  label_visibility='collapsed',key='v6_coupon_mode')
-    if mode=='구매 전환 흐름':
-        values=funnel(cfg,token,start,end,fields.get('page1'))
-        if not values:
-            st.warning('GA4 퍼널 API에서 동일 단계의 결과를 가져올 수 없어요. 임의의 비율로 전환율을 만들지 않습니다.')
-            return
-        a,b,c=st.columns(3)
-        with a:st.metric('쇼핑라운지 진입 고객',f'{values[0]:,.0f}명')
-        with b:st.metric('이후 주문완료 고객',f'{values[1]:,.0f}명')
-        with c:st.metric('퍼널 완료 비율',f'{values[1]/values[0]*100:.1f}%' if values[0] else '조회 불가')
-        st.caption('순서대로 진입→주문완료 조건을 만족한 고객 기준의 **닫힌 퍼널**입니다. 동일 기간의 단순 방문자 수 대비 구매 건수 비율과 다릅니다.')
-        return
-    if mode=='쿠폰 순위':
-        key=fields.get('coupon')
-        if not key:
-            st.warning('「주문 쿠폰」 맞춤 측정기준의 실제 API 이름을 확인할 수 없습니다. 데이터 진단을 확인하세요.')
-            return
-        rank=st.segmented_control('정렬 기준',['사용 거래 수 TOP','구매 수익 TOP'],default='사용 거래 수 TOP',key='v6_coupon_rank')
-        metric='transactions' if rank=='사용 거래 수 TOP' else GROSS_REVENUE
-        df,raw=coupon_data(cfg,token,start,end,fields,sort_metric=metric)
-        if df is None or df.empty:
-            st.info('이 필터 조건의 쿠폰 거래 데이터가 없어요.');return
-        df=df[~df[key].astype(str).map(empty_label)].sort_values(metric,ascending=False).reset_index(drop=True)
-        if df.empty:st.info('쿠폰명으로 분류 가능한 구매 거래가 없어요.');return
-        a,b=st.columns([1,1.3],gap='large')
-        with a:bar(df,key,metric,h=350,n=10)
-        with b:
-            show=df.rename(columns={key:'쿠폰명','transactions':'쿠폰이 기록된 구매 거래 수',
-                                    GROSS_REVENUE:'쿠폰 적용 구매 수익'})
-            table(show.head(250),f'ga4_쿠폰_{rank}_{start}_{end}',height=340)
-        sum_tx=float(df['transactions'].sum())
-        if sum_tx>0:
-            top3=float(df.head(3)['transactions'].sum())/sum_tx*100 if metric=='transactions' else float(df.nlargest(3,'transactions')['transactions'].sum())/sum_tx*100
-            st.caption(f'쿠폰별 조회 거래 수 합계 중 상위 3개 쿠폰 비중: **{top3:.1f}%** (쿠폰별 중복 거래 가능)')
-        st.caption('주문완료 화면의 purchase와 쿠폰명 기록이 있는 거래를 집계합니다. 할인 비용, 쿠폰 발급 수, 쿠폰 자체의 고유 사용 이벤트 수와는 다릅니다. 복수 쿠폰/반복 기록이 있으면 쿠폰별 합계가 중복될 수 있어요.')
-        with st.expander('쿠폰 하나 선택 → 일별·시간대별 실적',expanded=False):
-            names=df[key].astype(str).head(250).tolist()
-            if names:
-                selected=st.selectbox('쿠폰 선택',names,key='v6_coupon_selected')
-                cond=f_and(order_filter(),f_eq(key,selected))
-                detailed=st.segmented_control('쿠폰 상세 지표',['구매 거래 수','구매 수익'],default='구매 거래 수',key='v6_coupon_detail_metric')
-                detail_metric='transactions' if detailed=='구매 거래 수' else GROSS_REVENUE
-                date_hour_detail(cfg,token,start,end,detail_metric,cond,
-                                 f'coupon_{hashlib.md5(selected.encode()).hexdigest()[:9]}_{detail_metric}')
-        quality(raw)
-        return
-    # Membership-tier purchase: only when field present in current GA4 metadata.
-    dim=fields.get('grade')
-    if not dim:st.warning('등급 맞춤 측정기준을 확인할 수 없습니다.');return
-    df,raw=safe_query(cfg,token,start,end,[dim],['transactions',GROSS_REVENUE],
-                      order_filter(),limit=150,sort=GROSS_REVENUE)
-    if df is None or df.empty:return
-    df=df.rename(columns={dim:'멤버십 등급','transactions':'구매 거래 수',GROSS_REVENUE:'구매 수익'})
-    a,b=st.columns([1,1.25],gap='large')
-    with a:bar(df,'멤버십 등급','구매 수익',h=300,n=12)
-    with b:table(df,f'ga4_등급별구매_{start}_{end}',height=290)
-    st.caption('주문완료 화면과 연결된 고객 등급 기준이며 사용자 수의 단순 합계와 다른 값이에요.')
-    quality(raw)
-
-
-def diagnostic(cfg,token,meta,fields,start,end):
-    with st.expander("🛠 데이터 진단 · 사용 가능한 GA4 필드 확인",expanded=False):
-        st.write("이 표는 실제 Google 계정 인증 상태에서 해당 GA4 속성의 메타데이터를 읽어 구성합니다.")
-        labels={"page1":"페이지_1Depth","gender":"고객 성별","age":"고객 연령대","grade":"고객 등급",
-                "login":"로그인 유형","coupon":"주문 쿠폰","evt_page":"이벤트 페이지","evt_area":"이벤트 영역","evt_label":"이벤트 라벨"}
-        stat=pd.DataFrame([{"항목":v,"실제 API 필드":fields.get(k) or "미발견","상태":"발견" if fields.get(k) else "추가 확인"}
-                           for k,v in labels.items()])
-        st.dataframe(stat,hide_index=True,use_container_width=True,height=320)
-        st.caption("메타데이터에 필드가 있어도 데이터가 있는지는 별도 보고서 조회와 집계 조건 검증이 필요해요.")
-        st.markdown('**고객 항목별 API 필드 후보**')
-        rows=[]
-        for key,name in [('gender','성별'),('age','연령'),('grade','멤버십 등급'),
-                         ('login','로그인 유형')]:
-            candidates=[d for d in custom_dimensions(meta)
-                        if str(d.get('apiName','')).startswith('customUser:')
-                        and customer_role_tags(meta,d.get('apiName',''))=={key}]
-            rows.append({'항목':name,
-                         '자동 연결된 필드':fields.get(key) or '없음',
-                         '후보 목록':', '.join(d.get('apiName','') for d in candidates)
-                                        or '이름으로 특정할 수 없음'})
-        st.dataframe(pd.DataFrame(rows),hide_index=True,use_container_width=True)
-        st.markdown('**① Data API에서 실제 조회 가능한 맞춤 측정기준**')
-        all_custom=pd.DataFrame([
-            {'표시 이름':d.get('uiName',''), 'API 이름':d.get('apiName',''),
-             '설명':d.get('description','')} for d in custom_dimensions(meta)])
-        if all_custom.empty:
-            st.warning('이 GA4 속성에서 Data API가 반환한 맞춤 측정기준이 없습니다.')
-        else:
-            term=st.text_input('맞춤 필드 검색',placeholder='예: 성별, 연령, 고객, 쿠폰, 로그인, grade',
-                               key='v63_search_meta')
-            showing=all_custom
-            if term.strip():
-                mask=showing.astype(str).apply(
-                    lambda c:c.str.contains(re.escape(term.strip()),case=False,regex=True)
-                ).any(axis=1)
-                showing=showing[mask]
-            st.dataframe(showing,hide_index=True,use_container_width=True,height=250)
-            st.download_button('전체 맞춤 필드 CSV 받기',
-                               data=all_custom.to_csv(index=False).encode('utf-8-sig'),
-                               file_name='ga4_data_api_custom_dimensions.csv',
-                               mime='text/csv',key='v63_export_metadata')
-        st.markdown('**② GA4 관리자에 등록된 맞춤 측정기준**')
-        st.caption('Google Analytics Admin API의 읽기 전용 목록과 비교합니다. '
-                   'Admin API가 비활성화돼 있다면 조회할 수 없지만 다른 메뉴는 정상 작동합니다.')
-        admin_defs,admin_error=admin_custom_dimensions(cfg,token)
-        if admin_error:
-            st.info('관리자 목록 조회 불가: '+str(admin_error))
-        else:
-            admin_rows=[]
-            for d in (admin_defs or []):
-                api_name=scope_api_name(d)
-                admin_rows.append({'표시 이름':d.get('displayName',''),
-                                   '등록 파라미터':d.get('parameterName',''),
-                                   '범위':d.get('scope',''),
-                                   '예상 API 이름':api_name,
-                                   'Data API 지원':('발견' if available_meta(meta,api_name)
-                                                     else '미발견')})
-            admin_df=pd.DataFrame(admin_rows)
-            if admin_df.empty:
-                st.info('Admin API에서 등록된 맞춤 측정기준 목록이 비어 있습니다.')
-            else:
-                st.dataframe(admin_df,hide_index=True,use_container_width=True,height=250)
-                st.download_button('관리자 등록 목록 CSV 받기',
-                    data=admin_df.to_csv(index=False).encode('utf-8-sig'),
-                    file_name='ga4_admin_custom_dimensions.csv',
-                    mime='text/csv',key='v63_export_admin')
-            st.caption('Admin API에 등록돼 있어도 Data API에서 제공하지 않는 항목은 '
-                       '조회 가능한 것으로 간주하지 않습니다.')
-        support=field_health(meta)
-        st.dataframe(pd.DataFrame([{"분석 영역":k,"필드 상태":"메타데이터 지원" if v else "일부 필드 미지원"}
-                                   for k,v in support.items()]),hide_index=True,use_container_width=True,height=215)
-        st.caption("표준 필드는 API 스키마로, 맞춤 필드는 이 GA4 속성의 메타데이터로 확인합니다. "
-                   "보고서 조회가 정상 완료됐는지는 각 메뉴의 결과·오류 안내로 확인해 주세요.")
-        st.markdown("**공통 범위 주의**: 쇼핑라운지 화면 필터, 방문자 사용자 세그먼트, 주문완료 화면 필터는 각각 다른 집계입니다.")
-        d,_=safe_query(cfg,token,start,end,["eventName"],["eventCount"],shop_filter(),limit=80,show_error=False)
-        if d is not None:
-            st.write("쇼핑라운지 화면에 기록된 이벤트")
-            table(d.rename(columns={"eventName":"이벤트명","eventCount":"이벤트 수"}),"ga4_event_diagnostics",height=230)
-
-
 def choose_dates():
     today=dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).date()
     yesterday=today-dt.timedelta(days=1)
@@ -1995,24 +874,6 @@ def choose_dates():
         else:st.session_state.pop('ga4_compare_dates_v6',None)
         if end==today:st.caption('오늘 데이터는 GA4 처리 중이어서 일부 늦게 반영될 수 있어요.')
     return start,end
-
-
-
-
-# ==================== v9: Five practical views + full aggregated tables ====================
-# These are GA4 aggregated report rows, not user-level raw events. No per-user IDs
-# or suppressed demographic counts are exported to the public app.
-
-DISPLAY_NAMES = {
-    'date':'날짜', 'hour':'시간', 'yearWeek':'주차', 'yearMonth':'월',
-    'activeUsers':'활성 사용자', 'sessions':'세션 수', 'screenPageViews':'화면 조회수',
-    'transactions':'구매 거래 수', 'grossPurchaseRevenue':'구매 수익(원)',
-    'itemRevenue':'상품 수익(원)', 'itemsViewed':'상품 조회 수량',
-    'itemsPurchased':'상품 구매 수량', 'itemId':'상품 ID','itemName':'상품명',
-    'unifiedScreenName':'페이지/화면명','eventCount':'클릭/이벤트 수',
-    'sessionDefaultChannelGroup':'유입 채널','sessionSourceMedium':'유입 소스/매체',
-    'userGender':'GA4 성별','userAgeBracket':'GA4 연령대',
-}
 
 
 def nice_table(df):
@@ -2058,19 +919,6 @@ def scoped_raw_report(title, df, key, source='', note='', max_height=350):
         st.download_button('CSV 다운로드',clean.to_csv(index=False).encode('utf-8-sig'),
             file_name=f'쇼핑라운지_{key}.csv',mime='text/csv',
             key=f'raw_csv_{key}',use_container_width=True)
-
-
-def all_raw_tables(rows, start, end):
-    st.divider()
-    st.markdown('### 전체 데이터 · 상세 집계표')
-    st.caption('그래프는 핵심 결과만 표시하고, 아래 표는 조회된 상세 행 전체를 보여줍니다. '
-               'GA4 API의 차원·측정항목별 **집계 데이터**이며, 고객 개별 행동 원본 로그는 아닙니다. '
-               '테이블은 화면 안에서 스크롤하며 정렬할 수 있고, 검색과 파일 다운로드가 가능합니다.')
-    for idx,entry in enumerate(rows):
-        if idx:st.write('')
-        title,df,scope,*extra=entry
-        hint=extra[0] if extra else ''
-        scoped_raw_report(title,df,f'{start}_{end}_{idx}_{hashlib.sha1(title.encode()).hexdigest()[:7]}',scope,hint)
 
 
 def raw_query(cfg,token,start,end,dimensions,metrics,filters=None,limit=20000,sort=None):
@@ -2133,360 +981,702 @@ def show_brief_demographic(df,kind):
         bar(non_private,kind,'활성 사용자 수',h=205,n=6)
 
 
-def overview_simple(cfg,token,start,end,fields,meta):
-    st.markdown('### 한눈에 보는 쇼핑라운지')
-    current=lounge_summary(cfg,token,start,end)
-    purchase=purchase_summary(cfg,token,start,end)
-    active=current.get('activeUsers')
-    closed=funnel(cfg,token,start,end,fields.get('page1'))
-    conv=(closed[1]/closed[0]) if closed and closed[0] else None
-    highlights=[('방문 고객',active,'쇼핑라운지 화면 이용 고객'),
-                ('구매 금액',purchase.get(GROSS_REVENUE),'쇼핑라운지 주문완료 화면','krw'),
-                ('구매 건수',purchase.get('transactions'),'주문완료 구매 거래'),
-                ('구매 전환율',conv,'같은 퍼널에서 진입→구매','rate')]
-    changes={}
-    if st.session_state.get('ga4_compare_v6',True):
-        pstart,pend=st.session_state.get('ga4_compare_dates_v6',previous_period(start,end))
-        old=lounge_summary(cfg,token,pstart,pend)
-        old_purchase=purchase_summary(cfg,token,pstart,pend)
-        changes={'방문 고객':change_ratio(active,old.get('activeUsers')),
-                 '구매 금액':change_ratio(purchase.get(GROSS_REVENUE),old_purchase.get(GROSS_REVENUE)),
-                 '구매 건수':change_ratio(purchase.get('transactions'),old_purchase.get('transactions'))}
-    st.markdown('<div class="kpi-overview-row row-four">'+''.join(
-        '<div class="kpi"><div class="kpi-name">'+html.escape(str(item[0]))+'</div>'
-        '<div class="kpi-value">'+html.escape(krw(item[1]) if len(item)>3 and item[3]=='krw' else
-           (f"{item[1]*100:.1f}%" if len(item)>3 and item[3]=='rate' and item[1] is not None else human_number(item[1])))+'</div>'
-        '<div class="kpi-delta '+('up' if changes.get(item[0],0)>0 else 'down' if changes.get(item[0],0)<0 else 'neutral')+'">'+
-        (f"전기 대비 {changes[item[0]]:+.1f}%" if changes.get(item[0]) is not None else '&nbsp;')+'</div>'
-        '<div class="kpi-foot">'+html.escape(str(item[2]))+'</div></div>' for item in highlights
-    )+'</div>',unsafe_allow_html=True)
-    heading('가장 인기 있는 콘텐츠와 고객')
-    insights(top_cards(cfg,token,start,end,fields))
-    # Two concise customer summaries; the raw data below shows both sources separately.
-    gender=safe_demographic(cfg,token,start,end,meta,fields,'성별',
-                            f_and(shop_filter(),f_eq('eventName','screen_view')),'home_gender')
-    ages=safe_demographic(cfg,token,start,end,meta,fields,'연령',
-                          f_and(shop_filter(),f_eq('eventName','screen_view')),'home_age')
-    c1,c2=st.columns(2)
-    with c1:show_brief_demographic(gender,'성별')
-    with c2:show_brief_demographic(ages,'연령')
-    heading('방문·구매 추이')
-    options={'방문 고객 수':('activeUsers',shop_filter()),
-             '세션 수':('sessions',shop_filter()),
-             '화면 조회수':('screenPageViews',shop_filter()),
-             '구매 건수':('transactions',order_filter()),
-             '구매 금액':(GROSS_REVENUE,order_filter())}
-    selected=st.selectbox('추이 지표 선택',list(options),key='v9_overview_metric')
-    metric,filter_=options[selected]
-    daily,raw=safe_query(cfg,token,start,end,['date'],[metric],filter_,limit=1200,show_error=False)
-    if daily is not None and not daily.empty:
-        daily=daily.sort_values('date')
-        point=trend_plot(daily,metric,'일별',f'v9_overview_trend_{metric}_{start}_{end}')
-        if point:
-            date=pd.to_datetime(point,format='%Y%m%d',errors='coerce')
-            if pd.notna(date):st.session_state['v9_overview_day']=date.date()
-    with st.expander('선택 날짜의 시간대별 상세',expanded=False):
-        chosen=st.date_input('조회 날짜',value=st.session_state.get('v9_overview_day',end),
-                             min_value=start,max_value=end,key='v9_overview_date')
-        hourly,_=safe_query(cfg,token,chosen,chosen,['hour'],[metric],filter_,limit=24,show_error=False)
-        if hourly is not None:chart_24hours(hourly,metric,selected,'v9_overview_hour')
-    visit_day,_=raw_query(cfg,token,start,end,['date'],['activeUsers','sessions','screenPageViews'],shop_filter(),limit=600)
-    sales_day,_=raw_query(cfg,token,start,end,['date'],['transactions',GROSS_REVENUE],order_filter(),limit=600)
-    if visit_day is not None and sales_day is not None:
-        daily_all=visit_day.merge(sales_day,on='date',how='outer').sort_values('date')
-    else:daily_all=None
-    raw_rows=[('일별 운영·구매 실적',daily_all,'방문 지표는 쇼핑라운지 화면, 구매는 주문완료 화면 기준'),
-              ('고객 성별 분포',gender,'KT멤버십 회원 정보와 GA4 추정 인구통계를 별도로 표시'),
-              ('고객 연령대 분포',ages,'같은 사람이라도 정보 출처별 집계가 다를 수 있음')]
-    all_raw_tables(raw_rows,start,end)
+def normalize_os_breakdown(raw):
+    """For two-device overview only; never infer that OS users are deduplicated.
+
+    Keep other OS rows in the original raw table, not in the two-device denominator.
+    A missing Android/iOS row is unknown, not automatically zero.
+    """
+    required={'operatingSystem','activeUsers','sessions'}
+    if raw is None or raw.empty or not required.issubset(raw.columns):
+        return None
+    df=raw[list(required)].copy()
+    df['운영체제']=df['operatingSystem'].fillna('').astype(str).str.strip().str.lower().map(
+        {'android':'Android','ios':'iOS'})
+    df=df[df['운영체제'].notna()].copy()
+    if df.empty:return None
+    for metric in ['activeUsers','sessions']:
+        df[metric]=pd.to_numeric(df[metric],errors='coerce')
+    summary=df.groupby('운영체제',as_index=False)[['activeUsers','sessions']].sum(min_count=1)
+    denom=summary['activeUsers'].clip(lower=0).sum(min_count=1)
+    summary['비중(%)']=(summary['activeUsers']/denom*100) if pd.notna(denom) and denom>0 else float('nan')
+    return summary
 
 
-def products_simple(cfg,token,start,end,fields,meta):
-    heading('어떤 상품을 보고, 어떤 고객이 구매했을까요?',
-            '선택한 상품의 상세 방문 고객과 구매 고객을 비교합니다. 결과가 없는 조합은 0명으로 표시하지 않습니다.')
-    df,truncated=merged_product_catalog(cfg,token,start,end)
-    if df is None or df.empty:
-        st.info('해당 기간에 GA4에서 식별된 상품이 없습니다.')
-        all_raw_tables([('상품별 상세 집계',df,'GA4에서 식별된 상품')],start,end)
+def show_os_overview(os_data):
+    st.markdown('**기기별 이용 · Android / iOS**')
+    summary=normalize_os_breakdown(os_data)
+    if summary is None:
+        st.caption('Android·iOS 기기별 이용 값을 조회할 수 없습니다. 아래 상세 데이터에서 상태를 확인해 주세요.')
         return
-    if truncated:st.warning('상품 목록의 API 행 제한에 도달했습니다. 전체 등록 상품과 동일하지 않을 수 있습니다.')
-    # `page_data` may be capped at 8,000; warn if the API reports more rows.
-    _,product_pages_raw=page_data(cfg,token,start,end)
-    if product_pages_raw and int(product_pages_raw.get('rowCount',0) or 0)>len(product_pages_raw.get('rows',[])):
-        st.warning('상품 상세 화면 목록도 일부 행만 조회돼 상품 목록이 완전하지 않을 수 있어요.')
-    overview=df.copy()
-    known=overview['상세 화면 조회수'].notna()
-    c1,c2,c3=st.columns(3)
-    with c1:st.metric('GA4 식별 상품',f'{len(df):,}개')
-    with c2:st.metric('쇼핑라운지 상품 상세 화면 확인',f'{int(known.sum()):,}개')
-    with c3:st.metric('구매 기록 상품(전체 속성)',f'{int((df["전체 속성 구매 수량"].fillna(0)>0).sum()):,}개')
-    st.caption('상품 조회·구매 수량·상품 수익은 KT멤버십 전체 GA4 속성의 상품 이벤트 기준입니다. '
-               '쇼핑라운지 기여 매출로 해석하지 않습니다.')
-    c1,c2=st.columns([.8,1.2],gap='large')
-    with c1:
-        rank=st.selectbox('순위 기준',['상세 화면 조회수','전체 속성 구매 수량','전체 속성 상품 조회 수량'],key='v9_product_rank')
-        top=df.dropna(subset=[rank]).sort_values(rank,ascending=False).head(10).copy()
-        if not top.empty:
-            top['표시명']=top['상품명'].astype(str).str.slice(0,25)
-            bar(top,'표시명',rank,h=345,n=10)
-    with c2:
-        search=st.text_input('상품명 또는 상품 ID 검색',placeholder='상품명·상품번호',key='v9_product_search')
-        matched=df if not search.strip() else df[
-            df['상품 ID'].astype(str).str.contains(re.escape(search.strip()),case=False,na=False) |
-            df['상품명'].astype(str).str.contains(re.escape(search.strip()),case=False,na=False)]
-        st.dataframe(matched.head(10),use_container_width=True,hide_index=True,height=330)
-    st.markdown('#### 상품 선택 · 방문 고객 vs 구매 고객')
-    # Restrict selection list to what has been observed in GA4; no invented catalog.
-    names=matched['상품 ID'].dropna().astype(str).tolist()
-    gender_view=gender_buy=age_view=age_buy=None
-    if names:
-        name_lookup=dict(zip(df['상품 ID'].astype(str),df['상품명'].astype(str)))
-        chosen=st.selectbox('상품 선택',names,
-           format_func=lambda x: f'{name_lookup.get(x,"상품명 미수집")[:50]} · {x}',key='v9_product_choose')
-        view_filter=f_and(f_eq('eventName','view_item'),f_eq('itemId',chosen))
-        buy_filter=f_and(order_filter(),f_eq('itemId',chosen))
-        left,right=st.columns(2)
-        with left:
-            st.markdown('**상품 상세 방문 고객**')
-            df_view,_=safe_query(cfg,token,start,end,[],['activeUsers'],view_filter,show_error=False)
-            c=one(df_view,'activeUsers')
-            st.metric('방문 고객 수 (전체 속성 view_item)',f'{c:,.0f}명' if c is not None and c>=10 else '조회 불가/비공개')
-        with right:
-            st.markdown('**상품 구매 고객**')
-            df_buy,_=safe_query(cfg,token,start,end,[],['activeUsers'],buy_filter,show_error=False)
-            c=one(df_buy,'activeUsers')
-            st.metric('구매 고객 수 (주문완료 이벤트)',f'{c:,.0f}명' if c is not None and c>=10 else '조회 불가/비공개')
-        # Calculate all four cohort tables regardless of which chart is selected.
-        # The detailed data section below always includes both gender and age.
-        gender_view=safe_demographic(cfg,token,start,end,meta,fields,'성별',view_filter,'item_view_gender')
-        gender_buy=safe_demographic(cfg,token,start,end,meta,fields,'성별',buy_filter,'item_buy_gender')
-        age_view=safe_demographic(cfg,token,start,end,meta,fields,'연령',view_filter,'item_view_age')
-        age_buy=safe_demographic(cfg,token,start,end,meta,fields,'연령',buy_filter,'item_buy_age')
-        select=st.segmented_control('고객 특성',['성별','연령'],default='성별',key='v9_product_demo')
-        show_view=gender_view if select=='성별' else age_view
-        show_buy=gender_buy if select=='성별' else age_buy
-        a,b=st.columns(2)
-        with a:
-            heading('상품 상세 방문 고객 · '+select)
-            show_brief_demographic(show_view,select)
-        with b:
-            heading('상품 구매 고객 · '+select)
-            show_brief_demographic(show_buy,select)
-        st.caption('상품별 구매와 고객 정보의 조합이 GA4에서 지원되지 않으면 표시되지 않습니다. '
-                   '상품 상세 방문은 전체 속성 view_item, 구매는 쇼핑라운지 주문완료 이벤트 조건으로 달라 '
-                   '그대로 나눠 구매 전환율을 계산하지 않습니다.')
-    else:st.info('조건에 맞는 상품이 없습니다. 검색어를 바꿔 주세요.')
-    raw_rows=[('상품별 전체 목록·조회·구매',df,'GA4에서 식별 가능한 상품 전체 (등록 상품 전체가 아님)',
-               '상품 이벤트 결과가 제한되었다면 일부 항목이 빠질 수 있음')]
-    if gender_view is not None:raw_rows.append(('선택 상품 상세 방문 고객 성별',gender_view,'선택 상품 view_item'))
-    if gender_buy is not None:raw_rows.append(('선택 상품 구매 고객 성별',gender_buy,'주문완료 화면 purchase + 상품 ID'))
-    if age_view is not None:raw_rows.append(('선택 상품 상세 방문 고객 연령',age_view,'선택 상품 view_item'))
-    if age_buy is not None:raw_rows.append(('선택 상품 구매 고객 연령',age_buy,'주문완료 화면 purchase + 상품 ID'))
-    all_raw_tables(raw_rows,start,end)
+    entries=[]
+    for os_name in ['Android','iOS']:
+        sub=summary[summary['운영체제']==os_name]
+        if sub.empty:continue
+        row=sub.iloc[0]
+        people=row['activeUsers']
+        sessions=row['sessions']
+        pct=row['비중(%)']
+        label=f'{int(round(people)):,}명' if pd.notna(people) else '조회 불가'
+        sessions_label=f'{int(round(sessions)):,}회' if pd.notna(sessions) else '조회 불가'
+        portion=float(max(0,min(100,pct))) if pd.notna(pct) else 0
+        percent=f'{pct:.1f}%' if pd.notna(pct) else '산출 불가'
+        entries.append(
+            '<div class="device-entry">'
+            f'<div class="device-title"><span>{os_name}</span><span class="device-total">{label}</span></div>'
+            f'<div class="device-note">세션 {sessions_label} · OS 비중 {percent}</div>'
+            f'<div class="device-bar"><div class="device-fill" style="width:{portion:.1f}%"></div></div>'
+            '</div>')
+    st.markdown('<div class="device-split">'+''.join(entries)+'</div>',unsafe_allow_html=True)
+    st.caption('쇼핑라운지 화면 이용 기준 · 비중은 Android+iOS 집계 고객 수 합계 기준이며, 두 기기를 이용한 고객은 중복될 수 있어요.')
 
 
-def promotions_simple(cfg,token,start,end,fields,meta):
-    heading('어떤 기획전이 방문을 많이 만들었을까요?',
-            '기획전 조회수와 이용 고객 수를 비교하고 선택 기획전의 성별·연령·시간대를 분석합니다.')
-    pages_df,raw=page_data(cfg,token,start,end)
-    if pages_df is None or pages_df.empty:
-        st.info('기획전 화면을 조회하지 못했습니다.')
-        all_raw_tables([('기획전 상세 집계',pages_df,'쇼핑라운지 기획전 화면')],start,end)
-        return
-    if raw and int(raw.get('rowCount',0) or 0)>len(raw.get('rows',[])):
-        st.warning('페이지 API의 행 제한 때문에 일부 기획전이 누락될 수 있습니다.')
-    promo=pages_df[pages_df['페이지 유형']=='기획전'].copy()
-    if promo.empty:
-        st.info('기간 내 기획전 화면 기록이 없습니다.')
-        all_raw_tables([('기획전 상세 집계',promo,'쇼핑라운지 기획전 화면')],start,end)
-        return
-    promo['기획전 ID']=promo['unifiedScreenName'].map(promotion_id)
-    promo['기획전 표시']=promo['기획전 ID'].apply(lambda v:'기획전 '+(v or '코드 미확인'))
-    metric=st.segmented_control('기획전 순위',['조회수','방문 고객 수'],default='조회수',key='v9_promo_sort')
-    sortfield='screenPageViews' if metric=='조회수' else 'activeUsers'
-    ranked=promo.sort_values(sortfield,ascending=False)
-    left,right=st.columns([1,1.25])
-    with left:bar(ranked,'기획전 표시',sortfield,h=350,n=10)
-    with right:
-        st.dataframe(nice_table(ranked[['기획전 ID','unifiedScreenName','screenPageViews','activeUsers']].head(10)),
-                     hide_index=True,use_container_width=True,height=340)
-    select=st.selectbox('상세 분석할 기획전',promo['unifiedScreenName'].astype(str).tolist(),
-       format_func=lambda x:'기획전 '+(promotion_id(x) or '코드 미확인')+' · '+x[-48:],key='v9_promo_select')
-    filt=f_and(f_eq('eventName','screen_view'),f_eq('unifiedScreenName',select))
-    hour_df,_=safe_query(cfg,token,start,end,['hour'],['activeUsers','screenPageViews'],filt,limit=24,show_error=False)
-    gender=age=None
-    if hour_df is not None:chart_24hours(hour_df,'activeUsers','시간대별 기획전 방문 고객','v9_promo_hour')
-    with st.expander('선택 기획전 방문 고객의 성별·연령',expanded=False):
-        gender=safe_demographic(cfg,token,start,end,meta,fields,'성별',filt,'promo_gender')
-        age=safe_demographic(cfg,token,start,end,meta,fields,'연령',filt,'promo_age')
-        a,b=st.columns(2)
-        with a:show_brief_demographic(gender,'성별')
-        with b:show_brief_demographic(age,'연령')
-    result=promo_purchase_if_tagged(cfg,token,start,end,promotion_id(select),meta)
-    if result:
-        tx,revenue,tag=result
-        st.caption(f'이 기획전 ID로 태깅된 주문: **{human_number(tx)}건 / {krw(revenue)}** · 연결 태그: {tag}. '
-                   '태깅되지 않은 구매는 포함되지 않습니다.')
+
+# ====================== v10: six practical analysis menus ======================
+# Public shared dashboard: grouped counts below 10 are suppressed, including their revenue.
+# GA4 Data API runReport returns aggregated rows, NOT ordered user/session event histories.
+
+VISIT_FILTER = f_and(shop_filter(), f_eq('eventName', 'screen_view'))
+MISSING = {'', '(not set)', '(other)', '(unknown)', 'unknown', '(data not available)'}
+
+
+def field_is_available(meta, *names):
+    return all(available_meta(meta, name) for name in names)
+
+
+def simple_notice(message):
+    st.info(message)
+
+
+def kpi_four(items):
+    cols = st.columns(4, gap='small')
+    for col, (label, number, unit, note) in zip(cols, items):
+        value = (krw(number) if unit == '원' else
+                 f'{100*number:.1f}%' if unit == '비율' and number is not None else
+                 human_number(number) if number is not None else '확인 필요')
+        with col:
+            st.metric(label, value, help=note)
+
+
+def stat_ratio(a, b):
+    try:
+        return float(a)/float(b) if a is not None and b is not None and float(b)>0 else None
+    except (ValueError,TypeError,ZeroDivisionError):
+        return None
+
+
+def category_safe(df, kind='성별'):
+    if df is None or df.empty or kind not in df: return df
+    check = df[kind].astype(str).str.strip().str.lower()
+    known = check[~check.isin(MISSING)]
+    if known.empty:return df
+    if kind=='성별' and known.str.fullmatch(r'\d{1,3}(대|세)?').mean()>0.5:
+        st.error('성별 값에 연령대가 포함되어 잘못된 필드 연결로 판단했습니다. 표시하지 않습니다.')
+        return None
+    if kind=='연령' and known.isin({'male','female','남성','여성','남','여'}).mean()>0.5:
+        st.error('연령 값에 성별이 포함되어 잘못된 필드 연결로 판단했습니다. 표시하지 않습니다.')
+        return None
+    return df
+
+
+def cohort_by_dimension(cfg, token, start, end, dim, label, source):
+    """Separate independently scoped queries. Purchase may lack the dimension.
+
+    A ratio of these two cohorts would not establish a shared visitor cohort,
+    so do NOT calculate a customer-specific conversion rate here.
+    """
+    v, vr = safe_query(cfg,token,start,end,[dim],['activeUsers'],VISIT_FILTER,
+                       limit=120,sort='activeUsers',show_error=False)
+    if v is None or v.empty:
+        return None
+    v = v.rename(columns={dim:'분류','activeUsers':'방문 고객 수'})
+    p, pr = safe_query(cfg,token,start,end,[dim],['totalPurchasers',GROSS_REVENUE],
+                       order_filter(),limit=120,sort=GROSS_REVENUE,show_error=False)
+    if p is not None:
+        p = p.rename(columns={dim:'분류','totalPurchasers':'구매 고객 수',
+                              GROSS_REVENUE:'구매금액(원)'})
+        result=v.merge(p,on='분류',how='outer')
     else:
-        st.caption('기획전별 결제금액은 구매 이벤트에 같은 기획전 ID가 기록된 경우만 표시할 수 있습니다. '
-                   '현재 선택 기획전의 연결 금액은 조회되지 않았습니다.')
-    raw_rows=[('전체 기획전별 조회·방문 고객 수',ranked[['기획전 ID','unifiedScreenName','screenPageViews','activeUsers']],
-               '쇼핑라운지 기획전 화면 기준'),
-              ('선택 기획전 시간대별 방문',hour_df,'선택 기획전 screen_view')]
-    if gender is not None:raw_rows.append(('선택 기획전 방문 고객 성별',gender,'회원 정보와 GA4 추정 인구통계 분리'))
-    if age is not None:raw_rows.append(('선택 기획전 방문 고객 연령',age,'회원 정보와 GA4 추정 인구통계 분리'))
-    all_raw_tables(raw_rows,start,end)
+        result=v.copy()
+        result['구매 고객 수']=float('nan')
+        result['구매금액(원)']=float('nan')
+    result['정보 출처']=source
+    result['구분']=label
+    result=category_safe(result.rename(columns={'분류':label}),label)
+    if result is None:return None
+    result=result.rename(columns={label:'분류'})
+    # Preserve the full observed denominator before censoring small cohorts;
+    # otherwise the remaining share is incorrectly inflated.
+    valid=pd.to_numeric(result['방문 고객 수'],errors='coerce').fillna(0).sum()
+    result['방문 비중(%)']=(result['방문 고객 수']/valid*100) if valid>0 else float('nan')
+    # A tiny group must not be disclosed through its revenue, either count or share.
+    private=(pd.to_numeric(result['방문 고객 수'],errors='coerce')<10)
+    private|=(pd.to_numeric(result['구매 고객 수'],errors='coerce')<10)
+    result.loc[private,['방문 고객 수','구매 고객 수','구매금액(원)','방문 비중(%)']]=float('nan')
+    return result[['정보 출처','구분','분류','방문 고객 수','구매 고객 수','구매금액(원)','방문 비중(%)']]
 
 
-def merge_hours(visit,buy):
-    if visit is None or buy is None: return None
-    full=pd.DataFrame({'hour':[f'{h:02d}' for h in range(24)]})
-    for frame_ in (visit,buy):
-        copied=frame_.copy()
-        copied['hour']=copied['hour'].astype(str).str.zfill(2)
-        full=full.merge(copied,on='hour',how='left')
-    metrics=['activeUsers','sessions','transactions',GROSS_REVENUE]
-    for metric in metrics:
-        if metric in full:full[metric]=full[metric].fillna(0)
-    return full
+def profile_table(cfg,token,start,end,meta,fields,kind):
+    found=[]
+    field=fields.get('gender' if kind=='성별' else 'age')
+    if field and available_meta(meta,field):
+        a=cohort_by_dimension(cfg,token,start,end,field,kind,'KT멤버십 회원 정보')
+        if a is not None:found.append(a)
+    ga4='userGender' if kind=='성별' else 'userAgeBracket'
+    if available_meta(meta,ga4):
+        a=cohort_by_dimension(cfg,token,start,end,ga4,kind,'GA4 추정 인구통계')
+        if a is not None:found.append(a)
+    return pd.concat(found,ignore_index=True) if found else None
 
 
-def channels_simple(cfg,token,start,end,fields,meta):
-    heading('언제 들어오고, 어디에서 유입될까요?',
-            '쇼핑라운지 화면의 시간대별 방문 고객·세션과 주문완료 구매를 구분해서 보여드립니다.')
-    visiting=f_and(shop_filter(),f_eq('eventName','screen_view'))
-    visit,_=safe_query(cfg,token,start,end,['hour'],['activeUsers','sessions'],visiting,limit=24,show_error=False)
-    sales,_=safe_query(cfg,token,start,end,['hour'],['transactions',GROSS_REVENUE],order_filter(),limit=24,show_error=False)
-    hours=merge_hours(visit,sales)
-    if hours is not None:
-        fig=go.Figure()
-        fig.add_trace(go.Scatter(x=hours['hour']+'시',y=hours['activeUsers'],mode='lines+markers',
-                                 name='방문 고객 수',line=dict(color=BLUE,width=2.5)))
-        fig.add_trace(go.Scatter(x=hours['hour']+'시',y=hours['sessions'],mode='lines+markers',
-                                 name='세션 수',line=dict(color=TEAL,width=2.5)))
-        fig.update_layout(height=330,margin=dict(l=8,r=8,t=10,b=5),hovermode='x unified',
-                          legend=dict(orientation='h',y=1.12),plot_bgcolor='white',paper_bgcolor='white')
-        st.plotly_chart(fig,use_container_width=True,key='v9_hour_visit')
+def os_profile(cfg,token,start,end):
+    return cohort_by_dimension(cfg,token,start,end,'operatingSystem','운영체제','운영체제')
+
+
+def print_compact_table(title,df,n=7):
+    st.markdown(f'**{title}**')
+    if df is None or df.empty:
+        st.caption('조회 가능한 값이 없습니다.')
+    else:
+        st.dataframe(df.head(n),hide_index=True,use_container_width=True,height=260)
+
+
+def source_note(message):
+    st.caption('집계 기준 · '+message)
+
+
+def full_data_tabs(entries,start,end,key):
+    """Display exactly one of the full-detail tables; avoid eager XLSX for all tabs."""
+    st.divider()
+    st.markdown('### 전체 상세 데이터')
+    st.caption('조회된 GA4 **집계 행**을 표와 엑셀로 제공합니다. 고객별 원본 클릭 로그는 아닙니다. '
+               '데이터 표마다 집계 범위가 다르면 아래에 표시합니다.')
+    if not entries:
+        st.info('조회된 상세표가 없습니다.');return
+    names=[str(x[0]) for x in entries]
+    chosen=(st.segmented_control('전체 데이터 탭', names, default=names[0],
+                                  key='v10_raw_tab_'+key) or names[0])
+    ix=names.index(chosen)
+    _,df,note,*extra=entries[ix]
+    scoped_raw_report(chosen,df,f'v10_{key}_{ix}_{start}_{end}',source=note,
+                      note=extra[0] if extra else '')
+
+
+def optional_report(cfg,token,start,end,meta,dims,metrics,filter_,limit=1000,sort=None):
+    if not field_is_available(meta,*(dims+metrics)):
+        return None
+    df,_=safe_query(cfg,token,start,end,dims,metrics,filter_,limit=limit,sort=sort,show_error=False)
+    return df
+
+
+def profile_summary(cfg,token,start,end,meta,fields):
+    gender=profile_table(cfg,token,start,end,meta,fields,'성별')
+    age=profile_table(cfg,token,start,end,meta,fields,'연령')
+    operating=os_profile(cfg,token,start,end) if field_is_available(meta,'operatingSystem') else None
+    return gender,age,operating
+
+
+def daily_merge(cfg,token,start,end,meta,period='일별'):
+    dim={'일별':'date','주별':'yearWeek','월별':'yearMonth'}[period]
+    visits=optional_report(cfg,token,start,end,meta,[dim],['activeUsers','sessions','screenPageViews'],
+                           VISIT_FILTER,limit=1200)
+    sales=optional_report(cfg,token,start,end,meta,[dim],['totalPurchasers','transactions',GROSS_REVENUE],
+                          order_filter(),limit=1200)
+    if visits is not None and sales is not None:
+        result=visits.merge(sales,on=dim,how='outer').sort_values(dim)
+        return result
+    return None
+
+
+def main_page(cfg,token,start,end,fields,meta):
+    st.subheader('쇼핑라운지 한눈에 보기')
+    st.caption('쇼핑라운지 화면 방문과 주문완료 화면 구매를 구분하여 집계합니다.')
+    v=lounge_summary(cfg,token,start,end)
+    p=purchase_summary(cfg,token,start,end)
+    f=funnel(cfg,token,start,end,fields.get('page1'))
+    conversion=stat_ratio(f[1],f[0]) if f else None
+    kpi_four([
+      ('방문 고객 수',v.get('activeUsers'),'명','쇼핑라운지 관련 화면 활성 사용자'),
+      ('구매금액',p.get(GROSS_REVENUE),'원','쇼핑라운지 주문완료 화면 구매 이벤트'),
+      ('구매 건수',p.get('transactions'),'건','쇼핑라운지 주문완료 구매 거래 수'),
+      ('구매 전환율',conversion,'비율','기간 내 쇼핑라운지 진입 → 구매를 순차적으로 완료한 고유 고객 비율')
+    ])
+    if not f:
+        st.caption('구매 전환율: 방문 고객과 구매 고객의 연결이 확인되지 않아 표시하지 않았습니다.')
+    else:
+        source_note('방문 고객 기준 구매 전환율(기간 내 순차 완료). 동일 방문 구간별 퍼널과는 구분합니다.')
+    if st.session_state.get('ga4_compare_v6',True):
+        ps,pe=st.session_state.get('ga4_compare_dates_v6',previous_period(start,end))
+        a=lounge_summary(cfg,token,ps,pe)
+        b=purchase_summary(cfg,token,ps,pe)
+        diffs=[]
+        for title,key,current,old in [
+            ('방문 고객 수','activeUsers',v.get('activeUsers'),a.get('activeUsers')),
+            ('구매금액',GROSS_REVENUE,p.get(GROSS_REVENUE),b.get(GROSS_REVENUE)),
+            ('구매 건수','transactions',p.get('transactions'),b.get('transactions'))]:
+            dr=change_ratio(current,old)
+            diffs.append(f'{title} {dr:+.1f}%' if dr is not None else f'{title} 비교 불가')
+        st.caption('직전 기간 비교 · '+'  |  '.join(diffs))
+
+    st.markdown('#### 방문·구매 추이')
+    a,b=st.columns([1,1])
+    with a:period=st.segmented_control('집계 단위',['일별','주별','월별'],default='일별',key='v10_home_period')
+    with b:metric_label=st.selectbox('지표',['방문 고객 수','세션 수','구매 고객 수','구매 건수','구매금액','구매 전환율'],key='v10_home_metric')
+    period=period or '일별'
+    base=daily_merge(cfg,token,start,end,meta,period)
+    cols={'방문 고객 수':'activeUsers','세션 수':'sessions','구매 고객 수':'totalPurchasers',
+          '구매 건수':'transactions','구매금액':GROSS_REVENUE}
+    if metric_label=='구매 전환율':
+        st.info('고유 고객 기준 구매 전환율은 각 일·주·월의 방문→구매 고객 연결이 필요하여, 집계값을 나누어 만든 추정 곡선을 표시하지 않습니다.')
+    elif base is not None and not base.empty:
+        trend_plot(base,cols[metric_label],period,f'v10_home_trend_{metric_label}_{period}')
+    else:
+        st.info('해당 집계 단위의 방문·구매 데이터를 조회할 수 없습니다.')
+
+    st.markdown('#### 고객 구성')
+    gender,age,operating=profile_summary(cfg,token,start,end,meta,fields)
+    a,b,c=st.columns(3,gap='small')
+    with a:print_compact_table('성별',gender,6)
+    with b:print_compact_table('연령',age,9)
+    with c:print_compact_table('Android / iOS',operating,8)
+    source_note('고객 특성은 회원 정보와 GA4 추정값을 분리합니다. 구매 고객·구매금액은 주문완료 이벤트 측정기준이 호환될 때만 표시됩니다. 10명 미만 집단 비공개.')
+
+    st.markdown('#### 인기 콘텐츠 TOP 5')
+    screen, raw=page_data(cfg,token,start,end)
+    popular=None
+    if screen is not None and not screen.empty:
+        popular=screen[screen['페이지 유형']=='상품 상세'].copy()
+        promo=screen[screen['페이지 유형']=='기획전'].copy()
+    else:promo=None
+    item=optional_report(cfg,token,start,end,meta,['itemName'],['itemRevenue'],None,limit=10,sort='itemRevenue')
+    click=click_data(cfg,token,start,end,meta,fields)
+    a,b=st.columns(2)
+    with a:
+        print_compact_table('인기 상품 · 쇼핑라운지 상세 조회 TOP 5',
+                            popular[['unifiedScreenName','screenPageViews']].head(5) if popular is not None else None,5)
+        print_compact_table('인기 기획전 · 쇼핑라운지 조회 TOP 5',
+                            promo[['unifiedScreenName','screenPageViews']].head(5) if promo is not None else None,5)
+    with b:
+        print_compact_table('구매 상품 TOP 5 · KT멤버십 전체 속성 참고',item.head(5) if item is not None else None,5)
+        clicks_top=click.groupby('분류',as_index=False)['클릭 수'].sum().sort_values('클릭 수',ascending=False).head(5) if click is not None and not click.empty else None
+        print_compact_table('클릭 영역 TOP 5 · 쇼핑라운지 확인된 태그',clicks_top,5)
+    if click is None:st.caption('클릭 영역 데이터는 수집된 쇼핑라운지 내부 클릭이 식별될 때만 표시됩니다.')
+    full_data_tabs([
+        ('기간별 실적',base,'쇼핑라운지 화면 screen_view / 주문완료 구매 · 집계 단위별 고유 고객 중복 주의'),
+        ('성별',gender,'쇼핑라운지 화면 방문 + 주문완료 구매 · 정보 출처별 분리'),
+        ('연령',age,'쇼핑라운지 화면 방문 + 주문완료 구매 · 정보 출처별 분리'),
+        ('Android/iOS',operating,'Android/iOS/기타/미설정 · 쇼핑라운지 화면과 주문완료 이벤트'),
+        ('인기 상품',popular,'쇼핑라운지 상품 상세 화면 조회'),
+        ('기획전',promo,'쇼핑라운지 기획전 화면 조회'),
+        ('클릭 영역',click,'쇼핑라운지 화면/이벤트 태그로 확인된 click_event만 포함')
+    ],start,end,'overview')
+
+
+def customers_page(cfg,token,start,end,fields,meta):
+    st.subheader('쇼핑라운지 고객 분석')
+    st.caption('방문과 구매를 고객 특성별로 비교하되, 회원 정보·GA4 추정 정보의 출처를 반드시 구분합니다.')
+    kind=st.segmented_control('분석 항목',
+        ['성별·연령','Android/iOS','멤버십 등급','로그인 유형','신규·재방문','재구매'],
+        default='성별·연령',key='v10_customer_kind') or '성별·연령'
+    results=[]
+    if kind=='성별·연령':
+        gender=profile_table(cfg,token,start,end,meta,fields,'성별')
+        age=profile_table(cfg,token,start,end,meta,fields,'연령')
         a,b=st.columns(2)
-        with a:st.metric('시간대별 구매 건수 합계',f"{hours['transactions'].sum():,.0f}건" if 'transactions' in hours else '조회 불가')
-        with b:st.metric('시간대별 구매 금액 합계',krw(hours[GROSS_REVENUE].sum()) if GROSS_REVENUE in hours else '조회 불가')
-        st.caption('같은 고객이 여러 시간대에 나타날 수 있으므로 시간별 고객 수를 합산한 값은 '
-                   '기간 전체의 고유 방문 고객 수와 같지 않습니다.')
-    else:st.warning('방문 또는 구매 시간대 데이터가 일부 조회되지 않아 합산하지 않았어요.')
-    with st.expander('요일 × 시간대별 방문',expanded=False):
-        weekday_hour_heatmap(cfg,token,start,end,'페이지 조회수')
-    sources,_=raw_query(cfg,token,start,end,
-            ['sessionDefaultChannelGroup','sessionSourceMedium'],
-            ['screenPageViews','activeUsers'],shop_filter(),limit=15000,sort='screenPageViews')
-    st.markdown('#### 외부 유입 채널')
-    if sources is not None and not sources.empty:
-        grouped=sources.groupby('sessionDefaultChannelGroup',as_index=False)['screenPageViews'].sum()
-        grouped=grouped.sort_values('screenPageViews',ascending=False)
-        bar(grouped,'sessionDefaultChannelGroup','screenPageViews',h=250,n=8)
-    st.caption('Direct는 곧 KT멤버십 앱 유입, Unassigned는 곧 MMS 유입이라고 확정할 수 없습니다.')
-    click_df,click_raw,_=click_reports(cfg,token,start,end,fields)
-    if click_raw and int(click_raw.get('rowCount',0) or 0)>len(click_raw.get('rows',[])):
-        st.warning('클릭 경로가 많아 일부 행만 조회됐습니다. 전체 클릭 순위는 아닐 수 있어요.')
-    st.markdown('#### KT멤버십 앱 내 쇼핑 관련 클릭 TOP')
-    grouped_click=None
-    if click_df is not None and not click_df.empty:
-        grouped_click=(click_df.groupby('유형',as_index=False)['eventCount'].sum()
-                       .sort_values('eventCount',ascending=False))
-        bar(grouped_click,'유형','eventCount',h=230,n=10)
-    else:st.caption('클릭 위치를 식별할 수 있는 데이터가 없습니다.')
-    st.caption('해당 표는 KT앱의 쇼핑 관련 클릭 이벤트이며 실제 쇼핑라운지 진입 완료 건수는 아닙니다. '
-               '쇼핑라운지 내부 메인배너·팝업·GNB 분석은 이번 버전에서 제외했습니다.')
-    all_raw_tables([('시간대별 방문 고객·세션·구매',hours,
-                     '방문: 쇼핑라운지 screen_view / 구매: 쇼핑라운지 주문완료 purchase'),
-                    ('유입 채널별 상세',sources,'쇼핑라운지 화면 관련 세션 소스·매체'),
-                    ('KT멤버십 앱 쇼핑 관련 클릭별 상세',click_df,
-                     'click_event · Direct · 이벤트 라벨에 쇼핑/shopping 포함')],start,end)
+        with a:print_compact_table('성별 · 방문/구매 고객',gender,25)
+        with b:print_compact_table('연령대 · 방문/구매 고객',age,25)
+        results=[('성별',gender,'KT멤버십 회원 정보와 GA4 추정 인구통계 분리'),
+                 ('연령',age,'동일 화면을 이용한 활성 사용자 · 소수 집단 비공개')]
+    elif kind=='Android/iOS':
+        os=os_profile(cfg,token,start,end)
+        print_compact_table('운영체제별 방문·구매',os,15)
+        results=[('OS별 이용·구매',os,'Android / iOS / 기타 / 미확인 모두 포함')]
+    elif kind in ('멤버십 등급','로그인 유형'):
+        field=fields.get('grade' if kind=='멤버십 등급' else 'login')
+        d=cohort_by_dimension(cfg,token,start,end,field,kind,'KT멤버십 회원 정보') if field else None
+        if d is None:st.info('해당 회원 맞춤 측정기준이 등록되지 않았거나 방문/구매 이벤트에서 조회되지 않습니다.')
+        else:print_compact_table(kind+'별 고객 성과',d,35)
+        results=[(kind+'별 이용·구매',d,'수집된 회원 맞춤 측정기준 · 소수 집단 비공개')]
+    elif kind=='신규·재방문':
+        st.caption('GA4의 신규/재방문 구분은 KT멤버십 속성의 사용자 이력에 기반하며 쇼핑라운지 첫 방문 여부와 다를 수 있어요.')
+        d=cohort_by_dimension(cfg,token,start,end,'newVsReturning','신규·재방문','GA4 분류')
+        print_compact_table('신규·재방문 고객 현황',d,10)
+        results=[('신규·재방문 이용·구매',d,'GA4 속성 신규/재방문 정의 · 쇼핑라운지 첫 방문과 다름')]
+    else:
+        st.warning('정확한 누적 재구매율은 현재 집계 Data API만으로 검증할 수 없습니다.')
+        st.markdown('**확정한 집계 기준**: 조회 기간에 구매한 고객 중, 조회 기간 이전 이력까지 합쳐 누적 구매 거래가 2회 이상인 고객.')
+        st.caption('필요 데이터: 동일 고객 식별키, 거래 ID, 구매 시각, 과거 전체 구매 이력, 주문 취소/환불 처리 기준. '
+                   '연결 가능한 BigQuery 이벤트 내보내기 또는 검증된 재구매 집계 테이블이 준비되면 적용합니다.')
+        results=[('재구매 지표 수집 필요 항목',pd.DataFrame([
+             {'항목':'고객 식별키','상태':'연결 필요'},
+             {'항목':'거래 ID 및 구매 시각','상태':'연결 필요'},
+             {'항목':'전체 과거 구매 이력','상태':'연결 필요'},
+             {'항목':'재구매 판정','상태':'누적 2회 이상 + 조회 기간 구매'}]),'데이터 준비 현황 · 실제 고객 로그 아님')]
+    st.caption('고객 특성별 구매 고객 / 화면 방문 고객의 단순 나눗셈을 동일 고객 구매 전환율로 오인하지 않습니다.')
+    full_data_tabs(results,start,end,'customers')
 
 
-def purchase_simple(cfg,token,start,end,fields,meta):
-    heading('어떤 쿠폰이 많이 사용됐고, 얼마나 구매했을까요?',
-            '구매금액은 쇼핑라운지 주문완료 화면에서 기록된 purchase 기준입니다.')
-    sales=purchase_summary(cfg,token,start,end)
-    a,b,c=st.columns(3)
-    with a:st.metric('구매 금액',krw(sales.get(GROSS_REVENUE)))
-    with b:st.metric('구매 건수',human_number(sales.get('transactions')))
-    with c:st.metric('구매 고객 수',human_number(sales.get('totalPurchasers')))
-    coupons,coupon_raw=coupon_data(cfg,token,start,end,fields,sort_metric='transactions')
-    st.markdown('#### 쿠폰 사용 거래 수 TOP 10')
-    clean_coupon=None
-    if coupons is not None and not coupons.empty and fields.get('coupon'):
-        field=fields['coupon']
-        clean_coupon=coupons[~coupons[field].astype(str).map(empty_label)].sort_values('transactions',ascending=False)
-        bar(clean_coupon,field,'transactions',h=320,n=10)
-        st.caption('쿠폰별 거래 수는 발급 수나 할인 비용이 아니며, 복수 쿠폰 거래는 중복될 수 있습니다.')
-    else:st.info('쿠폰별 거래 기록을 조회할 수 없습니다. 쿠폰 맞춤 필드가 API에 등록돼 있는지 확인이 필요합니다.')
-    st.markdown('#### 구매 추이')
-    days,_=safe_query(cfg,token,start,end,['date'],['transactions',GROSS_REVENUE],order_filter(),limit=800,show_error=False)
-    if days is not None and not days.empty:
-        metric=st.segmented_control('구매 추이 지표',['거래 수','구매 금액'],default='거래 수',key='v9_purchase_trend')
-        column='transactions' if metric=='거래 수' else GROSS_REVENUE
-        trend_plot(days.sort_values('date'),column,'일별',f'v9_purchase_{column}_{start}_{end}')
-    with st.expander('구매 전환 퍼널 · 고객 등급별 구매',expanded=False):
-        values=funnel(cfg,token,start,end,fields.get('page1'))
-        if values and values[0]:
-            x,y,z=st.columns(3)
-            with x:st.metric('진입 고객',human_number(values[0]))
-            with y:st.metric('완료 고객',human_number(values[1]))
-            with z:st.metric('퍼널 완료 비율',f'{values[1]/values[0]*100:.1f}%')
-        else:st.caption('선택 기간의 퍼널 값은 조회되지 않습니다.')
-    grade=None
-    if fields.get('grade'):
-        grade,_=safe_query(cfg,token,start,end,[fields['grade']],['transactions',GROSS_REVENUE],
-                           order_filter(),limit=100,sort='transactions',show_error=False)
-    all_raw_tables([('일별 구매 실적',days,'쇼핑라운지 주문완료 화면 purchase'),
-                    ('쿠폰별 전체 구매 거래·수익',clean_coupon,'쿠폰 값이 있는 주문완료 purchase · 중복 가능'),
-                    ('멤버십 등급별 구매 실적',grade,'주문완료 화면의 등급이 기록된 경우에 한함')],start,end)
+def click_data(cfg,token,start,end,meta,fields):
+    """Only lounge-scoped, independently tagged click events, no Direct-only shortcut."""
+    labels=[(k,fields.get(k)) for k in ('evt_page','evt_area','evt_label') if fields.get(k)]
+    dims=[v for k,v in labels]
+    if not dims or not field_is_available(meta,'eventCount'):
+        return None
+    scope=[shop_filter()]
+    if fields.get('evt_page'):
+        scope.append(f_contains(fields['evt_page'],'쇼핑라운지'))
+    filt={'orGroup':{'expressions':scope}} if len(scope)>1 else scope[0]
+    filt=f_and(f_eq('eventName','click_event'),filt)
+    d,_=safe_query(cfg,token,start,end,dims,['eventCount','activeUsers'],filt,
+                   limit=10000,sort='eventCount',show_error=False)
+    if d is None or d.empty:return None
+    for k,v in labels:d[k]=d[v].fillna('').astype(str)
+    for k in ('evt_page','evt_area','evt_label'):
+        if k not in d:d[k]=''
+    def category(r):
+        s=' '.join(str(r[x]) for x in ('evt_area','evt_label','evt_page')).lower()
+        if any(k in s for k in ('팝업','popup','pop-up')):return '팝업'
+        if any(k in s for k in ('gnb','하단','바텀','footer')):return 'GNB·하단메뉴'
+        if any(k in s for k in ('배너','banner','bnr')):return '배너'
+        if any(k in s for k in ('기획전','promotion','event')):return '기획전'
+        if any(k in s for k in ('검색','search')):return '검색'
+        if any(k in s for k in ('상품','product','item')):return '상품'
+        if any(k in s for k in ('메뉴','탭','tab','category')):return '메뉴·카테고리'
+        return '미분류'
+    d['분류']=d.apply(category,axis=1)
+    d['클릭 대상']=d[['evt_page','evt_area','evt_label']].apply(
+        lambda r:' · '.join(str(v) for v in r if not empty_label(v)),axis=1)
+    d['클릭 대상']=d['클릭 대상'].replace('', '대상 미식별')
+    d=d.rename(columns={'eventCount':'클릭 수','activeUsers':'클릭 고객 수'})
+    return d[['분류','클릭 대상','클릭 수','클릭 고객 수','evt_page','evt_area','evt_label']]
+
+
+def visitor_hours(cfg,token,start,end,meta):
+    v=optional_report(cfg,token,start,end,meta,['hour'],['activeUsers','sessions'],VISIT_FILTER,limit=30)
+    p=optional_report(cfg,token,start,end,meta,['hour'],['transactions',GROSS_REVENUE],order_filter(),limit=30)
+    if v is None or p is None:return None
+    # Missing hour on a valid report is 0 for that *report*, not for an API failure.
+    base=pd.DataFrame({'hour':[f'{i:02}' for i in range(24)]})
+    return base.merge(v,on='hour',how='left').merge(p,on='hour',how='left').fillna(0)
+
+
+def traffic_page(cfg,token,start,end,fields,meta):
+    st.subheader('유입·클릭 분석')
+    kind=st.segmented_control('분석 구분',['유입 경로','전체 클릭','마케팅 캠페인'],
+                              default='유입 경로',key='v10_traffic_kind') or '유입 경로'
+    entries=[]
+    if kind=='유입 경로':
+        st.caption('세션 소스·매체는 앱 내 진입 버튼명과 다릅니다. Direct/Unassigned를 MMS나 KT메뉴로 임의 변환하지 않습니다.')
+        d=optional_report(cfg,token,start,end,meta,['sessionSourceMedium'],['activeUsers','sessions'],VISIT_FILTER,limit=500)
+        channel=optional_report(cfg,token,start,end,meta,['sessionDefaultChannelGroup'],['activeUsers','sessions'],VISIT_FILTER,limit=500)
+        if d is not None and not d.empty:
+            st.markdown('#### 유입 소스·매체 TOP 20')
+            bar(d.sort_values('sessions',ascending=False),'sessionSourceMedium','sessions',n=20,h=420)
+        hours=visitor_hours(cfg,token,start,end,meta)
+        if hours is not None:
+            st.markdown('#### 시간대별 방문 고객·세션·구매')
+            selected=st.selectbox('시간대 그래프 지표',['방문 고객 수','세션 수','구매 건수','구매금액'],key='v10_traffic_hour')
+            metric={'방문 고객 수':'activeUsers','세션 수':'sessions','구매 건수':'transactions','구매금액':GROSS_REVENUE}[selected]
+            fig=go.Figure(go.Bar(x=hours['hour'].astype(str)+'시',y=hours[metric],marker_color=BLUE))
+            fig.update_layout(height=300,margin=dict(l=4,r=6,t=12,b=8),paper_bgcolor='white',plot_bgcolor='white')
+            st.plotly_chart(fig,use_container_width=True,config={'displayModeBar':False})
+            st.caption('시간대별 고유 고객 수는 시간 간 중복될 수 있고, 합계가 하루 고유 고객 수와 같지 않습니다.')
+        entries=[('유입 소스·매체',d,'쇼핑라운지 화면 방문 이벤트에 연결된 세션 유입 정보'),
+                 ('유입 채널',channel,'쇼핑라운지 화면 방문 이벤트에 연결된 GA4 채널 분류'),
+                 ('24시간 유입·구매',hours,'쇼핑라운지 화면 고객·세션 vs 주문완료 구매 · 같은 고객 연결 전환율 아님')]
+    elif kind=='전체 클릭':
+        d=click_data(cfg,token,start,end,meta,fields)
+        if d is None:
+            st.warning('쇼핑라운지 범위로 식별되는 클릭 이벤트/영역 라벨이 확인되지 않았습니다. '
+                       '전체 KT멤버십 앱 클릭을 쇼핑라운지 클릭이라고 표시하지 않습니다.')
+        else:
+            areas=d.groupby('분류',as_index=False)['클릭 수'].sum().sort_values('클릭 수',ascending=False)
+            items=d.groupby('클릭 대상',as_index=False)['클릭 수'].sum().sort_values('클릭 수',ascending=False)
+            st.markdown('#### 영역별 클릭 TOP 20')
+            bar(areas,'분류','클릭 수',n=20,h=360)
+            st.markdown('#### 개별 클릭 대상 TOP 20')
+            bar(items,'클릭 대상','클릭 수',n=20,h=390)
+        st.info('**방문할 때마다 첫 클릭**은 방문 구간 ID와 이벤트 발생 순서를 확인해야 합니다. '
+                'Data API의 클릭 수 합계만으로 임의 계산하지 않습니다.')
+        entries=[('영역별 클릭',areas if d is not None else None,'쇼핑라운지 이벤트로 범위 확인된 클릭'),
+                 ('개별 클릭 대상',items if d is not None else None,'같은 클릭 대상 이름이 중복될 수 있음'),
+                 ('전체 클릭 상세',d,'쇼핑라운지 화면/이벤트 태그로 확인된 click_event')]
+    else:
+        st.caption('GA4에 기록된 실제 캠페인명만 보여줍니다. MMS/RCS 매체 구분은 별도 UTM 또는 수집 매핑이 필요합니다.')
+        d=optional_report(cfg,token,start,end,meta,['sessionCampaignName'],['activeUsers','sessions'],VISIT_FILTER,limit=1000)
+        purchase=optional_report(cfg,token,start,end,meta,['sessionCampaignName'],['transactions',GROSS_REVENUE],order_filter(),limit=1000)
+        if d is not None and not d.empty:
+            st.markdown('#### 캠페인 유입 세션 TOP 20')
+            bar(d.sort_values('sessions',ascending=False),'sessionCampaignName','sessions',n=20,h=400)
+        st.caption('캠페인별 방문과 구매는 각 이벤트에 연결된 세션 캠페인 기록으로 따로 조회했습니다. '
+                   '고객 간 완전한 연결을 검증하기 전까지 캠페인 전환율을 임의로 계산하지 않습니다.')
+        entries=[('캠페인별 유입',d,'쇼핑라운지 화면 방문 기록의 세션 캠페인'),
+                 ('캠페인별 구매',purchase,'쇼핑라운지 주문완료 이벤트의 세션 캠페인 · 실제 기록된 경우만')]
+    full_data_tabs(entries,start,end,'traffic_'+kind)
+
+
+def product_ids_and_names(df):
+    if df is None or df.empty:return None
+    c=df[['상품 ID','상품명']].dropna(subset=['상품 ID']).drop_duplicates('상품 ID')
+    c['상품 ID']=c['상품 ID'].astype(str)
+    return c
+
+
+def item_demographic(cfg,token,start,end,meta,fields,item_id,kind):
+    rows=[]
+    options=[('KT멤버십 회원 정보',fields.get('gender' if kind=='성별' else 'age')),
+             ('GA4 추정 인구통계','userGender' if kind=='성별' else 'userAgeBracket')]
+    for source,dimension in options:
+        if not dimension or not available_meta(meta,dimension):continue
+        # The screen lookup identifies a lounge product detail by its screen name.
+        filt_view=f_and(VISIT_FILTER,f_contains('unifiedScreenName','>상품상세>'+str(item_id)))
+        v=optional_report(cfg,token,start,end,meta,[dimension],['activeUsers'],filt_view,limit=100)
+        # Item-scoped dimension + user-scoped metric may not be compatible; do not impute missing values.
+        filt_purchase=f_and(f_eq('eventName','purchase'),f_eq('itemId',str(item_id)))
+        p=optional_report(cfg,token,start,end,meta,[dimension],['totalPurchasers'],filt_purchase,limit=100)
+        if v is None and p is None:continue
+        sub=pd.DataFrame()
+        if v is not None:
+            sub=v.rename(columns={dimension:'분류','activeUsers':'상품 상세 방문 고객 수'})
+        if p is not None:
+            p=p.rename(columns={dimension:'분류','totalPurchasers':'상품 구매 고객 수 · 전체 속성'})
+            sub=sub.merge(p,on='분류',how='outer') if not sub.empty else p
+        if sub.empty:continue
+        # Two side-by-side panels share a source, not a joint user-level attribution.
+        sub.insert(0,'정보 출처',source)
+        sub.insert(1,'구분',kind)
+        sub=category_safe(sub.rename(columns={'분류':kind}),kind)
+        if sub is None:continue
+        sub=sub.rename(columns={kind:'분류'})
+        for col in ('상품 상세 방문 고객 수','상품 구매 고객 수 · 전체 속성'):
+            if col in sub:sub.loc[sub[col]<10,col]=float('nan')
+        rows.append(sub)
+    return pd.concat(rows,ignore_index=True) if rows else None
+
+
+def individual_product(cfg,token,start,end,fields,meta,catalog):
+    choices=product_ids_and_names(catalog)
+    if choices is None or choices.empty:
+        st.info('상품 ID가 없어 개별 상품을 선택할 수 없습니다.');return []
+    text_search=st.text_input('상품 검색',placeholder='상품명 또는 상품 ID 입력',key='v10_prod_search')
+    if text_search.strip():
+        choices=choices[choices['상품명'].astype(str).str.contains(text_search.strip(),case=False,regex=False)
+                        |choices['상품 ID'].str.contains(text_search.strip(),regex=False)]
+    if choices.empty:st.info('검색 결과가 없습니다.');return []
+    choices=choices.head(500)
+    index=st.selectbox('분석할 상품',range(len(choices)),format_func=lambda idx:
+                       f"{choices.iloc[idx]['상품명']} · {choices.iloc[idx]['상품 ID']}",key='v10_product_selected')
+    itemid=choices.iloc[index]['상품 ID']
+    selected=catalog[catalog['상품 ID'].astype(str)==itemid]
+    if not selected.empty:
+        st.dataframe(selected.head(1),hide_index=True,use_container_width=True)
+        st.caption('상품 구매 수량·상품 수익은 KT멤버십 **전체 속성**의 상품 이벤트 참고값입니다. 쇼핑라운지 단독 구매금액으로 해석하지 마세요.')
+    st.markdown('#### 상품 상세 방문 고객 vs 구매 고객 · 성별/연령')
+    st.caption('방문은 쇼핑라운지 상품 상세 화면, 구매는 상품 ID 기준 전체 KT멤버십 속성입니다. 같은 출처의 값을 나란히 표시하며 수집 범위는 다를 수 있습니다.')
+    genders=item_demographic(cfg,token,start,end,meta,fields,itemid,'성별')
+    ages=item_demographic(cfg,token,start,end,meta,fields,itemid,'연령')
+    a,b=st.columns(2)
+    with a:print_compact_table('성별 · 상품 방문/구매',genders,25)
+    with b:print_compact_table('연령 · 상품 방문/구매',ages,25)
+    st.markdown('#### 상품 유입 경로 TOP 10')
+    lists=optional_report(cfg,token,start,end,meta,['itemListName','itemId'],['itemsClickedInList'],
+                          f_eq('itemId',str(itemid)),limit=1000,sort='itemsClickedInList')
+    if lists is not None:
+        lists=lists[~lists['itemListName'].astype(str).str.strip().str.lower().isin(MISSING)].copy()
+    if lists is not None and not lists.empty:
+        d=lists.groupby('itemListName',as_index=False)['itemsClickedInList'].sum().sort_values('itemsClickedInList',ascending=False)
+        bar(d,'itemListName','itemsClickedInList',h=310,n=10)
+        st.caption('상품 목록명별 select_item 클릭입니다. **실제 상품 상세 직전 화면/클릭 영역과 동일하다고 단정하지 않습니다.**')
+    else:
+        d=None
+        st.warning('해당 상품의 item_list_name / select_item 정보가 없거나, 현재 GA4에서 조회할 수 없습니다. '
+                   '정확한 상세 유입 경로 TOP 10을 표시하려면 클릭 영역·상품 ID 연결이 필요합니다.')
+    return [('선택 상품 상세',selected,'쇼핑라운지 상세 화면 조회 + KT멤버십 전체 상품 이벤트'),
+            ('상품 방문·구매 고객 성별',genders,'방문은 쇼핑라운지, 상품 구매는 전체 속성 · 소수 집단 비공개'),
+            ('상품 방문·구매 고객 연령',ages,'같은 기준'),
+            ('상품 목록 클릭 경로',d,'상품 목록명 select_item 클릭 · 실제 상세 직전 화면과 다를 수 있음')]
+
+
+def search_results(cfg,token,start,end,meta):
+    d=optional_report(cfg,token,start,end,meta,['searchTerm'],['eventCount','activeUsers'],
+                      f_and(f_eq('eventName','view_search_results'),shop_filter()),limit=20000)
+    if d is not None:
+        d=d[~d['searchTerm'].astype(str).str.strip().str.lower().isin(MISSING)]
+        d=d.sort_values('eventCount',ascending=False)
+    return d
+
+
+def products_page(cfg,token,start,end,fields,meta):
+    st.subheader('상품·검색 분석')
+    kind=st.segmented_control('분석 구분',['상품 분석','검색 분석','브랜드·카테고리'],
+                              default='상품 분석',key='v10_products_kind') or '상품 분석'
+    entries=[]
+    if kind=='상품 분석':
+        st.caption('상품 비교는 최소화하고, 선택한 상품의 방문·구매·유입 경로를 분석합니다.')
+        catalog,truncated=merged_product_catalog(cfg,token,start,end)
+        if truncated:st.warning('상품 API 조회 한도에 도달했습니다. 등록된 모든 상품을 의미하지 않습니다.')
+        if catalog is None:
+            st.error('상품 데이터 연결에 실패했습니다.')
+        elif catalog.empty:
+            st.info('선택 기간에 GA4에서 식별 가능한 상품이 없습니다.')
+        else:
+            entries=individual_product(cfg,token,start,end,fields,meta,catalog)
+        entries.append(('GA4 식별 상품 전체 목록',catalog,'쇼핑라운지 화면 + KT멤버십 전체 속성 상품 이벤트 · 출처별 범위 구분'))
+    elif kind=='검색 분석':
+        d=search_results(cfg,token,start,end,meta)
+        st.markdown('#### 인기 검색어 TOP 20')
+        if d is not None and not d.empty:
+            bar(d,'searchTerm','eventCount',n=20,h=420)
+        else:st.info('쇼핑라운지 범위에서 검색어 이벤트가 확인되지 않습니다.')
+        st.markdown('#### 검색 결과 없음 TOP 20')
+        st.info('검색 결과 0건을 구분하는 `results_count` 또는 이에 준하는 수집 항목이 검증되지 않았습니다. '
+                '운영지원팀 확인 전에는 조회수를 결과 없음으로 추정하지 않습니다.')
+        entries=[('검색어 전체',d,'쇼핑라운지의 view_search_results 이벤트 · 검색 결과 0건 데이터 아님')]
+    else:
+        st.caption('브랜드·카테고리 상품 이벤트는 현재 KT멤버십 **전체 GA4 속성** 기준입니다. 쇼핑라운지 전용 구매 성과로 표시하지 않습니다.')
+        mode=st.segmented_control('기준',['조회 수량','구매금액'],default='조회 수량',key='v10_brand_sort') or '조회 수량'
+        metric='itemsViewed' if mode=='조회 수량' else 'itemRevenue'
+        d_brand=optional_report(cfg,token,start,end,meta,['itemBrand'],['itemsViewed','itemsPurchased','itemRevenue'],None,limit=10000)
+        d_cat=optional_report(cfg,token,start,end,meta,['itemCategory'],['itemsViewed','itemsPurchased','itemRevenue'],None,limit=10000)
+        for title,dim,d in [('브랜드', 'itemBrand',d_brand),('카테고리','itemCategory',d_cat)]:
+            st.markdown('#### '+title+' TOP 20 · '+mode)
+            if d is not None:
+                d=d[~d[dim].astype(str).str.strip().str.lower().isin(MISSING)].sort_values(metric,ascending=False)
+            if d is not None and not d.empty:bar(d,dim,metric,n=20,h=400)
+            else:st.info(title+' 분류 데이터가 없어요.')
+            if title=='브랜드':d_brand=d
+            else:d_cat=d
+        entries=[('브랜드 전체',d_brand,'KT멤버십 전체 속성 상품 이벤트'),
+                 ('카테고리 전체',d_cat,'KT멤버십 전체 속성 상품 이벤트')]
+    full_data_tabs(entries,start,end,'products_'+kind)
+
+
+def promotions_page(cfg,token,start,end,fields,meta):
+    st.subheader('기획전·화면 분석')
+    kind=st.segmented_control('분석 구분',['기획전 인기 순위','화면 조회 순위'],
+                              default='기획전 인기 순위',key='v10_promotions_kind') or '기획전 인기 순위'
+    all_pages,raw=page_data(cfg,token,start,end)
+    if all_pages is None or all_pages.empty:
+        st.warning('쇼핑라운지 화면 데이터를 조회하지 못했습니다.')
+        full_data_tabs([(kind,None,'쇼핑라운지 화면')],start,end,'pages');return
+    if kind=='기획전 인기 순위':
+        sub=all_pages[all_pages['페이지 유형']=='기획전'].copy()
+        if sub.empty:
+            st.info('이 기간에 식별 가능한 기획전이 없습니다.')
+        else:
+            sub['기획전 ID']=sub['unifiedScreenName'].map(promotion_id)
+            mode=st.segmented_control('순위 기준',['방문 고객 수','조회수'],default='방문 고객 수',key='v10_promo_sort') or '방문 고객 수'
+            metric='activeUsers' if mode=='방문 고객 수' else 'screenPageViews'
+            sub=sub.sort_values(metric,ascending=False)
+            st.markdown('#### 기획전 '+mode+' TOP 20')
+            bar(sub,'unifiedScreenName',metric,n=20,h=480)
+        entries=[('기획전 전체',sub,'기획전 화면별 활성 사용자·조회수 · 중복 화면명/ID의 고객 수 단순합산 금지')]
+    else:
+        sub=all_pages.sort_values('screenPageViews',ascending=False)
+        st.markdown('#### 쇼핑라운지 화면 조회수 TOP 20')
+        bar(sub,'unifiedScreenName','screenPageViews',n=20,h=480)
+        st.caption('마지막 이용 화면과 화면 이탈률 분석은 요청에 따라 제외했습니다.')
+        entries=[('전체 화면별 조회',sub,'쇼핑라운지 화면 이름별 조회수 및 활성 이용자')]
+    full_data_tabs(entries,start,end,'promotions_'+kind)
+
+
+def stage_event_counts(cfg,token,start,end,meta):
+    # These numbers are NOT a funnel. Do not derive drop-off from them.
+    options=[('① 쇼핑라운지 방문',VISIT_FILTER),
+             ('② 상품 상세 조회',f_and(VISIT_FILTER,f_contains('unifiedScreenName','>상품상세>'))),
+             ('③ 주문 진행',f_and(f_eq('eventName','begin_checkout'),shop_filter())),
+             ('④ 구매 완료',order_filter())]
+    rows=[]
+    for name,filter_ in options:
+        df,_=safe_query(cfg,token,start,end,[],['activeUsers'],filter_,show_error=False)
+        rows.append({'단계':name,'단계 이벤트 활성 고객 수':one(df,'activeUsers'),
+                     '단계별 전환율':'검증 필요','단계별 이탈률':'검증 필요'})
+    return pd.DataFrame(rows)
+
+
+def stage_by_dimension(cfg,token,start,end,meta,fields,dim):
+    results=[]
+    scopes=[('상품 상세 조회',f_and(VISIT_FILTER,f_contains('unifiedScreenName','>상품상세>'))),
+            ('주문 진행',f_and(f_eq('eventName','begin_checkout'),shop_filter())),
+            ('구매 완료',order_filter())]
+    for label,filter_ in scopes:
+        d=optional_report(cfg,token,start,end,meta,[dim],['activeUsers'],filter_,limit=80)
+        if d is None:continue
+        d=d.rename(columns={dim:'고객 구분','activeUsers':'활성 고객 수'})
+        d['단계']=label
+        d.loc[d['활성 고객 수']<10,'활성 고객 수']=float('nan')
+        results.append(d)
+    return pd.concat(results,ignore_index=True) if results else None
+
+
+def conversion_page(cfg,token,start,end,fields,meta):
+    st.subheader('구매 전환 분석')
+    st.caption('확정 기준: **동일한 쇼핑라운지 방문 구간 내** 방문 → 상품 상세 조회 → 주문 진행 → 구매 완료의 순차 이동.')
+    st.warning('현재 GA4 Data API의 개별 집계값만으로는 동일 방문의 행동 순서가 보장되지 않습니다. '
+               '정확한 단계별 전환율·이탈률은 확인 전까지 임의 계산하지 않습니다.')
+    stage=stage_event_counts(cfg,token,start,end,meta)
+    st.markdown('#### 단계별 이벤트 참여 고객 · 참고')
+    st.dataframe(stage,hide_index=True,use_container_width=True)
+    st.caption('이 표의 각 단계 활성 고객 수는 **독립적인 집계**이므로 서로 빼거나 나눠서 전환율·이탈률을 계산하면 안 됩니다.')
+    st.markdown('#### 고객 특성별 단계 실적 · 참고')
+    cat=st.segmented_control('고객 구분',['성별','연령','Android/iOS'],default='성별',key='v10_funnel_kind') or '성별'
+    if cat=='Android/iOS':
+        field='operatingSystem'
+    else:
+        field=fields.get('gender' if cat=='성별' else 'age')
+    dim_table=stage_by_dimension(cfg,token,start,end,meta,fields,field) if field else None
+    print_compact_table(cat+'별 단계 고객 수',dim_table,35)
+    st.markdown('#### 운영지원팀 확인이 필요한 데이터')
+    st.caption('방문 구간 식별값(session ID 또는 쇼핑라운지 진입 ID), 익명 고객 식별키, '
+               '각 단계의 이벤트명·발생 시각·순서, 쇼핑라운지 화면 범위, 주문 ID가 연결되면 '
+               '요청한 동일 방문 기준 퍼널을 구현할 수 있습니다. 원본 로그는 공개 대시보드에 노출하지 않습니다.')
+    full_data_tabs([('단계별 집계',stage,'이벤트별 독립 고객 수 · 전환율/이탈률 아님'),
+                    (cat+'별 단계 집계',dim_table,'측정기준별 독립 이벤트 집계 · 소수 집단 비공개')],
+                   start,end,'conversion_'+cat)
 
 
 def main():
     cfg=config()
     if cfg is None:
-        st.error('Streamlit Secrets의 서비스 계정 JSON 설정을 확인해 주세요.')
-        st.caption('인증 키는 GitHub나 채팅에 올리지 마세요.')
+        st.error('Streamlit Secrets에서 서비스 계정 JSON 및 GA4 속성을 확인해 주세요.')
+        st.caption('인증 키는 코드·GitHub·채팅에 넣지 마세요.')
         st.stop()
     try:
         token=active_token(cfg)
     except (GoogleAuthError,ValueError,TypeError,KeyError,requests.RequestException) as exc:
-        st.error('GA4 서비스 계정 인증이 실패했습니다. 서비스 계정 키와 GA4 조회 권한을 확인해 주세요.')
-        st.caption('오류 유형: '+type(exc).__name__)
+        st.error('GA4 서비스 계정 인증에 실패했습니다. 비밀 키·API 접근·GA4 조회 권한을 확인해 주세요.')
+        st.caption(type(exc).__name__)
         st.stop()
     with st.sidebar:
         st.markdown('### 쇼핑라운지 분석')
-        selected=st.radio('메뉴',MENUS,label_visibility='collapsed',key='menu_v9')
-        st.caption(NAV_HELP[MENUS.index(selected)])
+        chosen=st.radio('메뉴',MENUS,label_visibility='collapsed',key='v10_menu')
+        st.caption(NAV_HELP[MENUS.index(chosen)])
         st.divider()
     start,end=choose_dates()
     with st.sidebar:
-        if st.button('↻ 데이터 새로 조회',use_container_width=True):
+        if st.button('↻ 최신 데이터 다시 조회',use_container_width=True):
             st.session_state.pop('ga4_v6_cache',None)
             st.session_state.pop('ga4_v63_admin_cache',None)
             st.rerun()
-        st.caption(f'GA4 속성 {cfg["property"]} · 서비스 계정 자동 연동')
+        st.caption('GA4 속성 '+str(cfg['property'])+' · 서비스 계정 연결')
     st.markdown('<div class="header-title">쇼핑라운지 운영 분석</div>',unsafe_allow_html=True)
-    st.markdown('<div class="header-note"><span class="scope-label">'+html.escape(selected)+
-                f'</span> &nbsp; {start:%Y.%m.%d} — {end:%Y.%m.%d} &nbsp; | &nbsp; '
-                '실적 요약 → 상세 분석 → 전체 데이터</div>',unsafe_allow_html=True)
-    try:meta=metadata(cfg,token)
-    except GAError as exc:
-        st.error(f'GA4 메타데이터 연결 실패: {exc}')
-        st.stop()
+    st.markdown('<div class="header-note"><span class="scope-label">'+html.escape(chosen)+
+                '</span> &nbsp; '+start.strftime('%Y.%m.%d')+' ~ '+end.strftime('%Y.%m.%d')+
+                ' &nbsp; | &nbsp; 핵심 분석 → 상세 결과 → 전체 데이터</div>',unsafe_allow_html=True)
+    try:
+        meta=metadata(cfg,token)
+    except GAError as e:
+        st.error('GA4 필드 정보를 가져올 수 없습니다: '+str(e));st.stop()
     fields=info_fields(meta)
-    pages_v9=[overview_simple,products_simple,promotions_simple,channels_simple,purchase_simple]
-    with st.spinner('GA4 분석 데이터를 불러오는 중...'):
-        pages_v9[MENUS.index(selected)](cfg,token,start,end,fields,meta)
-    # Metadata diagnostics are only for maintainers, not one more analysis menu.
+    handlers=[main_page,customers_page,traffic_page,products_page,promotions_page,conversion_page]
+    with st.spinner('선택한 메뉴의 분석 데이터를 조회하고 있습니다...'):
+        handlers[MENUS.index(chosen)](cfg,token,start,end,fields,meta)
     with st.sidebar.expander('관리자용 · GA4 필드 진단',expanded=False):
-        st.caption('조회가 되지 않는 항목은 아래 실제 API 이름을 확인하세요.')
-        st.dataframe(pd.DataFrame([
-            {'항목':key,'API 필드':field or '미연결'} for key,field in fields.items()
-        ]),hide_index=True,use_container_width=True,height=240)
-    st.caption('GA4 집계 데이터 기반 · 공개 링크에서는 소수 고객 집단을 비공개 처리합니다. '
-               '실제 이벤트 원본 행이 필요하면 GA4 BigQuery 내보내기가 별도로 필요합니다.')
+        st.dataframe(pd.DataFrame([{'필드':k,'API 이름':v or '미등록/미확인'} for k,v in fields.items()]),
+                     hide_index=True,use_container_width=True)
+    st.caption('v10 · 읽기 전용 GA4 Data API · 확인되지 않은 이벤트 연결/전환율은 계산하지 않습니다. '
+               '전체 데이터 표는 **집계 상세 데이터**이며 원본 고객 로그가 아닙니다.')
 
-# old page functions are retained above only for backwards compatibility.
-if __name__=='__main__':main()
+
+if __name__=='__main__':
+    main()
