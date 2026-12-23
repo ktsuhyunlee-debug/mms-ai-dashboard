@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""쇼핑라운지 GA4 운영 인사이트 v10.1 · 6개 메뉴 · 디자인 및 정수/천 단위 표기 개선.
+"""쇼핑라운지 GA4 운영 인사이트 v10.2 · 6개 메뉴 · UX 내비게이션 개편 · 정수/천 단위 표기.
 
 Streamlit Secrets:
 [service_account] json = '''서비스 계정 JSON 전체 내용'''
@@ -27,7 +27,7 @@ from google.oauth2 import service_account
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from google.auth.exceptions import GoogleAuthError
 
-st.set_page_config(page_title="쇼핑라운지 | 운영 분석", page_icon="📊", layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(page_title="쇼핑라운지 | 운영 분석", page_icon="📊", layout="wide", initial_sidebar_state="auto")
 
 API = "https://analyticsdata.googleapis.com/v1beta"
 ALPHA = "https://analyticsdata.googleapis.com/v1alpha"
@@ -39,6 +39,17 @@ GROSS_REVENUE = "grossPurchaseRevenue"
 PURCHASE_TITLE = "KT멤버십>쇼핑라운지>주문>주문완료"
 MENUS = ["01 · 종합 현황", "02 · 고객 분석", "03 · 유입·클릭 분석", "04 · 상품·검색 분석", "05 · 기획전·화면 분석", "06 · 구매 전환 분석"]
 NAV_HELP = ["핵심 KPI · 고객 구성 · 인기 콘텐츠", "성별·연령·OS·등급·재방문·재구매", "유입 채널 · 전체 클릭 · 캠페인", "상품 상세 · 검색어 · 브랜드/카테고리", "기획전 TOP · 화면 조회 순위", "방문 → 상품 상세 → 주문 → 구매"]
+# Navigation metadata is deliberately separate from analytics logic.
+# Icon tokens use Streamlit's built-in Material icons; no extra package needed.
+NAV_CARDS = [
+    ("종합 현황", "전체 실적 · 고객 · 인기 콘텐츠", ":material/dashboard:", "overview"),
+    ("고객 분석", "성별 · 연령 · 재방문 · 재구매", ":material/groups:", "customers"),
+    ("유입·클릭 분석", "유입 채널 · 영역별 클릭 · 캠페인", ":material/ads_click:", "traffic"),
+    ("상품·검색 분석", "개별 상품 · 검색어 · 카테고리", ":material/search:", "products"),
+    ("기획전·화면 분석", "기획전 인기 · 화면 조회 순위", ":material/view_carousel:", "promotions"),
+    ("구매 전환 분석", "방문 → 상세 조회 → 주문 → 구매", ":material/shopping_cart_checkout:", "conversion"),
+]
+
 BLUE, TEAL, ORANGE, LIGHT = "#4765D2", "#169C99", "#F6A34F", "#ECF1FB"
 
 st.markdown("""<style>
@@ -49,12 +60,62 @@ html,body,[data-testid="stAppViewContainer"]{font-family:'Pretendard','Noto Sans
 .block-container{padding:4.5rem 2rem 3.4rem!important;max-width:1530px!important}
 header[data-testid="stHeader"]{background:transparent}
 #MainMenu,footer{visibility:hidden}
-section[data-testid="stSidebar"]{background:#F4F7FC;border-right:1px solid #E3EAF4}
-section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"]{padding-top:1.7rem}
-section[data-testid="stSidebar"] div[role="radiogroup"]{gap:7px!important}
-section[data-testid="stSidebar"] div[role="radiogroup"]>label{background:#FFF;border:1px solid #E7ECF4;border-radius:11px;padding:9px 11px;transition:background .15s,border-color .15s}
-section[data-testid="stSidebar"] div[role="radiogroup"]>label:has(input:checked){background:#EAF0FF;border-color:#AABDEB}
-section[data-testid="stSidebar"] .stButton>button{border-radius:10px}
+section[data-testid="stSidebar"]{background:#F7F9FD;border-right:1px solid #E4EAF4}
+section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"]{padding-top:1.4rem;padding-bottom:1.5rem}
+section[data-testid="stSidebar"] .stButton>button{border-radius:11px}
+/* Sidebar identity */
+.ga-brand{display:flex;align-items:center;gap:12px;margin:2px 0 24px;padding:4px 2px 10px}
+.ga-brand-mark{width:41px;height:41px;flex:0 0 41px;display:grid;place-items:center;border-radius:13px;
+ background:linear-gradient(145deg,#3F65D3,#28479E);box-shadow:0 6px 15px rgba(51,86,175,.21);
+ color:white;font-size:.93rem;font-weight:850;letter-spacing:-.09em}
+.ga-brand-title{color:#223653;font-size:1.03rem;font-weight:820;letter-spacing:-.035em;line-height:1.4}
+.ga-brand-sub{color:#8794AA;font-size:.68rem;margin-top:2px;letter-spacing:.03em;font-weight:580}
+.ga-sidebar-group{display:flex;justify-content:space-between;align-items:center;color:#8593A7;
+ font-size:.66rem;letter-spacing:.095em;font-weight:800;margin:20px 8px 8px;text-transform:uppercase}
+.ga-sidebar-count{color:#A6B2C3;font-variant-numeric:tabular-nums;letter-spacing:0}
+/* Every navigation entry is a real button (keyboard + screen-reader accessible). */
+section[data-testid="stSidebar"] [class*="st-key-ga_nav_"]{
+  padding:5px 8px 4px;margin:0 0 3px;border-radius:13px;
+  border:1px solid transparent;transition:background .15s,border-color .15s,box-shadow .15s}
+section[data-testid="stSidebar"] [class*="st-key-ga_nav_"]:hover{
+  background:#ECF2FF;border-color:#DFE7F7}
+section[data-testid="stSidebar"] [class*="st-key-ga_nav_active_"]{
+  background:#E9F0FE;border-color:#D2DEF7;
+  box-shadow:inset 3px 0 0 #476AD6,0 3px 10px rgba(42,75,148,.035)}
+section[data-testid="stSidebar"] [class*="st-key-ga_nav_"] .stButton{margin:0}
+section[data-testid="stSidebar"] [class*="st-key-ga_nav_"] .stButton button{
+  width:100%;min-height:31px;justify-content:flex-start;text-align:left;
+  background:transparent!important;border:0!important;box-shadow:none!important;
+  padding:2px 7px;color:#40536F;font-weight:690;font-size:.88rem;
+  letter-spacing:-.02em;white-space:normal;line-height:1.4}
+section[data-testid="stSidebar"] [class*="st-key-ga_nav_active_"] .stButton button{
+  color:#2F56BE!important;font-weight:820!important}
+section[data-testid="stSidebar"] [class*="st-key-ga_nav_"] .stButton button:hover{
+  background:transparent!important;color:#2D56BE!important}
+section[data-testid="stSidebar"] [class*="st-key-ga_nav_"] .stButton button:focus-visible{
+  outline:2px solid #5177DA!important;outline-offset:2px!important}
+section[data-testid="stSidebar"] [class*="st-key-ga_nav_"] [data-testid="stCaptionContainer"]{
+  padding-left:35px;padding-right:3px;margin-top:-1px}
+section[data-testid="stSidebar"] [class*="st-key-ga_nav_"] [data-testid="stCaptionContainer"] p{
+  font-size:.695rem!important;line-height:1.35;color:#8A97AA;margin-bottom:2px}
+section[data-testid="stSidebar"] [class*="st-key-ga_nav_active_"] [data-testid="stCaptionContainer"] p{
+  color:#667FB2!important}
+.ga-sidebar-divider{height:1px;background:#E4EAF3;margin:20px 5px 16px}
+.ga-sidebar-help{display:flex;gap:9px;align-items:flex-start;padding:11px 12px;border-radius:12px;
+ background:#FFF;border:1px solid #E9EDF6;margin:13px 0 6px}
+.ga-sidebar-help-icon{color:#5375C1;font-size:.9rem;line-height:1.25}
+.ga-sidebar-help-heading{color:#405372;font-weight:760;font-size:.74rem;line-height:1.45}
+.ga-sidebar-help-text{color:#8796AB;font-size:.69rem;line-height:1.45;margin-top:3px}
+.ga-side-section-title{font-weight:780;color:#324666;font-size:.84rem;letter-spacing:-.015em;margin:4px 0 8px}
+.ga-connection{background:#EFF5F1;border:1px solid #D8E7DE;border-radius:11px;
+ padding:11px 12px;margin:13px 0 7px}
+.ga-connection-line{font-size:.73rem;color:#426958;font-weight:730}
+.ga-connection-line:before{content:"";display:inline-block;background:#39A879;width:7px;height:7px;
+ border-radius:50%;margin-right:7px;vertical-align:middle}
+.ga-connection-meta{font-size:.65rem;color:#748B80;margin-top:3px;padding-left:14px}
+section[data-testid="stSidebar"] .stButton>button:not([kind="primary"]){border-color:#DCE4F1}
+@media(max-width:690px){section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"]{padding-top:.9rem}}
+
 /* Hero: a quiet, balanced summary masthead */
 .hero{padding:22px 24px 19px;background:linear-gradient(115deg,#F3F6FF 0%,#F9FBFF 60%,#F0F9F8 100%);border:1px solid #E3EAF6;border-radius:18px;margin:0 0 21px}
 .hero-top{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-bottom:9px}
@@ -908,7 +969,7 @@ def choose_dates():
     today=dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).date()
     yesterday=today-dt.timedelta(days=1)
     with st.sidebar:
-        st.markdown('**분석 기간**')
+        st.markdown('<div class="ga-side-section-title">분석 기간</div>',unsafe_allow_html=True)
         preset=st.selectbox('조회 구간',['30일','7일','90일','어제','오늘','직접 선택'],
                            label_visibility='collapsed',key='v6_preset')
         if preset=='직접 선택':
@@ -1709,6 +1770,60 @@ def conversion_page(cfg,token,start,end,fields,meta):
                    start,end,'conversion_'+cat)
 
 
+
+def render_sidebar_navigation():
+    """High-contrast, grouped, keyboard-operable navigation for six stable menus.
+
+    Keep menu labels in MENUS to preserve the established handler mapping.
+    State is not stored in query params and no analytics requests occur here.
+    """
+    with st.sidebar:
+        st.markdown(
+            '<div class="ga-brand">'
+            '<div class="ga-brand-mark">SL</div>'
+            '<div><div class="ga-brand-title">쇼핑라운지</div>'
+            '<div class="ga-brand-sub">GA4 · OPERATIONS ANALYTICS</div></div>'
+            '</div>',unsafe_allow_html=True)
+
+        # Keep a valid selection when migrating from the old v10 radio navigation.
+        if st.session_state.get('ga_nav_selected_v102') not in MENUS:
+            legacy=st.session_state.get('v10_menu')
+            st.session_state['ga_nav_selected_v102']=legacy if legacy in MENUS else MENUS[0]
+        chosen=st.session_state['ga_nav_selected_v102']
+        for index,(name,description,icon,slug) in enumerate(NAV_CARDS):
+            if index in (0,1):
+                label='OVERVIEW' if index==0 else 'ANALYSIS'
+                count='01' if index==0 else '05'
+                st.markdown(
+                    f'<div class="ga-sidebar-group"><span>{label}</span>'
+                    f'<span class="ga-sidebar-count">{count}</span></div>',
+                    unsafe_allow_html=True)
+            menu=MENUS[index]
+            active=(chosen==menu)
+            style='active' if active else 'idle'
+            with st.container(key=f'ga_nav_{style}_{slug}'):
+                clicked=st.button(
+                    f'{index+1:02d}  {name}',
+                    icon=icon,
+                    key=f'ga_nav_button_{slug}',
+                    help=description,
+                    use_container_width=True)
+                if active:
+                    st.caption(description)
+                if clicked:
+                    st.session_state['ga_nav_selected_v102']=menu
+                    st.rerun()
+
+        st.markdown('<div class="ga-sidebar-divider"></div>',unsafe_allow_html=True)
+        st.markdown(
+            '<div class="ga-sidebar-help">'
+            '<span class="ga-sidebar-help-icon">ⓘ</span>'
+            '<div><div class="ga-sidebar-help-heading">사용 방법</div>'
+            '<div class="ga-sidebar-help-text">메뉴 선택 → 상세 분석 → 하단 전체 데이터 다운로드</div>'
+            '</div></div>',unsafe_allow_html=True)
+    return chosen
+
+
 def main():
     cfg=config()
     if cfg is None:
@@ -1721,25 +1836,26 @@ def main():
         st.error('GA4 서비스 계정 인증에 실패했습니다. 비밀 키·API 접근·GA4 조회 권한을 확인해 주세요.')
         st.caption(type(exc).__name__)
         st.stop()
-    with st.sidebar:
-        st.markdown('### 쇼핑라운지 분석')
-        chosen=st.radio('메뉴',MENUS,label_visibility='collapsed',key='v10_menu')
-        st.caption(NAV_HELP[MENUS.index(chosen)])
-        st.divider()
+    chosen=render_sidebar_navigation()
     start,end=choose_dates()
     with st.sidebar:
-        if st.button('↻ 최신 데이터 다시 조회',use_container_width=True):
+        if st.button('최신 데이터 다시 조회',icon=':material/refresh:',
+                     key='ga_nav_refresh_v102',use_container_width=True):
             st.session_state.pop('ga4_v6_cache',None)
             st.session_state.pop('ga4_v63_admin_cache',None)
             st.rerun()
-        st.caption('GA4 속성 '+str(cfg['property'])+' · 서비스 계정 연결')
+        st.markdown(
+            '<div class="ga-connection">'
+            '<div class="ga-connection-line">GA4 데이터 연결</div>'
+            '<div class="ga-connection-meta">읽기 전용 · 속성 '+html.escape(str(cfg['property']))+'</div>'
+            '</div>',unsafe_allow_html=True)
     st.markdown(
         '<div class="hero"><div class="hero-top">'
         '<span class="hero-eyebrow">SHOPPING LOUNGE · ANALYTICS</span>'
         '<span class="hero-menu">'+html.escape(chosen)+'</span></div>'
-        '<div class="header-title">쇼핑라운지 운영 분석</div>'
-        '<div class="header-note">'+start.strftime('%Y.%m.%d')+' ~ '+end.strftime('%Y.%m.%d')+
-        ' &nbsp; · &nbsp; 핵심 현황부터 전체 데이터까지 한눈에 확인하세요.</div></div>',
+        '<div class="header-title">쇼핑라운지 운영 인사이트</div>'
+        '<div class="header-note">'+html.escape(NAV_HELP[MENUS.index(chosen)])+
+        ' &nbsp; · &nbsp; '+start.strftime('%Y.%m.%d')+' ~ '+end.strftime('%Y.%m.%d')+'</div></div>', 
         unsafe_allow_html=True)
     try:
         meta=metadata(cfg,token)
@@ -1752,7 +1868,7 @@ def main():
     with st.sidebar.expander('관리자용 · GA4 필드 진단',expanded=False):
         st.dataframe(pd.DataFrame([{'필드':k,'API 이름':v or '미등록/미확인'} for k,v in fields.items()]),
                      hide_index=True,use_container_width=True)
-    st.caption('v10.1 · 읽기 전용 GA4 Data API · 확인되지 않은 이벤트 연결/전환율은 계산하지 않습니다. '
+    st.caption('v10.2 · 읽기 전용 GA4 Data API · 확인되지 않은 이벤트 연결/전환율은 계산하지 않습니다. '
                '전체 데이터 표는 **집계 상세 데이터**이며 원본 고객 로그가 아닙니다.')
 
 
