@@ -15080,6 +15080,11 @@ def _build_product_history_view_fast(products: pd.DataFrame, group_keys: list[st
         ] if c in history.columns
     ]
     view = history[history_cols].copy()
+    # 상품별 성과의 발송 이력: 건수·수량은 소수점 없는 정수로만 표시합니다.
+    # 원본 RAW 수치는 변경하지 않고, 화면 표시용 복사본만 변환합니다.
+    for col in ["주문건수", "주문수량"]:
+        if col in view.columns:
+            view[col] = pd.to_numeric(view[col], errors="coerce").round().astype("Int64")
     for col in ["정상가", "멤버십혜택가", "주문금액", "발송일 최저가"]:
         if col in view.columns:
             view[col] = view[col].map(format_integer_price)
@@ -21811,6 +21816,10 @@ elif menu == "상품구분":
                 use_container_width=True,
                 hide_index=True,
                 height=min(420, 42 + len(history_view) * 35),
+                column_config={
+                    "주문건수": st.column_config.NumberColumn("주문건수", format="%d"),
+                    "주문수량": st.column_config.NumberColumn("주문수량", format="%d"),
+                },
             )
 
 
