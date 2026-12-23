@@ -17789,10 +17789,10 @@ def _coupon_dashboard_prepare(product_rows: pd.DataFrame) -> tuple[pd.DataFrame,
 
     used = work["쿠폰 적용 합계"].astype(float)
     orders = work["주문건수"].astype(float)
-    count_valid = (orders >= 0) & (used >= 0) & (used <= orders + 1e-8)
-    work["_coupon_order_count_valid"] = count_valid
-    work["쿠폰 사용 주문건수"] = used.where(count_valid, float("nan"))
-    work["쿠폰 미사용 주문건수"] = (orders - used).where(count_valid, float("nan"))
+    # 취소·반품으로 주문건수가 음수이거나 쿠폰 적용건수가 해당 행의 순주문건수보다
+    # 많을 수 있으므로 개별 행을 무효 처리하지 않습니다. 원본 부호를 유지합니다.
+    work["쿠폰 사용 주문건수"] = used
+    work["쿠폰 미사용 주문건수"] = orders - used
 
     price_col = _coupon_find_column(work, ["멤버십혜택가", "멤버십 혜택가"])
     if price_col is not None:
@@ -17839,18 +17839,18 @@ def _coupon_dashboard_aggregate(work: pd.DataFrame, dimensions: list[str]) -> pd
         쿠폰사용금액=("쿠폰 사용 주문금액", "sum"),
         쿠폰미사용금액=("쿠폰 미사용 주문금액", "sum"),
         금액유효행수=("_coupon_revenue_valid", "sum"),
-        건수유효행수=("_coupon_order_count_valid", "sum"),
         행수=("_coupon_product_key", "size"),
     )
     # Pandas sum() otherwise treats all-NaN revenue as zero, which is misleading.
     revenue_ok = summary["금액유효행수"] == summary["행수"]
-    count_ok = summary["건수유효행수"] == summary["행수"]
     summary["쿠폰 사용 주문금액"] = summary["쿠폰사용금액"].where(revenue_ok, float('nan'))
     summary["쿠폰 미사용 주문금액"] = summary["쿠폰미사용금액"].where(revenue_ok, float('nan'))
-    summary["쿠폰 사용 주문건수"] = summary["쿠폰적용건수"].where(count_ok, float('nan'))
-    summary["쿠폰 미사용 주문건수"] = (summary["주문건수"] - summary["쿠폰적용건수"]).where(count_ok, float('nan'))
+    # 개별 상품행의 음수/초과 건수를 삭제하면 해당 월 전체가 결측이 됩니다.
+    # 월별·주차별·일별로 먼저 합산한 뒤 원본 순주문건수 기준으로 비율을 계산합니다.
+    summary["쿠폰 사용 주문건수"] = summary["쿠폰적용건수"]
+    summary["쿠폰 미사용 주문건수"] = summary["주문건수"] - summary["쿠폰적용건수"]
     summary["쿠폰 사용률"] = (
-        summary["쿠폰 사용 주문건수"] / summary["주문건수"].replace(0, float('nan')) * 100
+        summary["쿠폰적용건수"] / summary["주문건수"].replace(0, float('nan')) * 100
     )
     summary["쿠폰 매출 비중"] = (
         summary["쿠폰 사용 주문금액"] / summary["주문금액"].replace(0, float('nan')) * 100
@@ -20872,7 +20872,6 @@ elif menu == "쿠폰사용현황":
     # All metrics are computed from the currently filtered product rows.
     coupon_work["_coupon_all"] = "전체"
     coupon_totals = _coupon_dashboard_aggregate(coupon_work, ["_coupon_all"]).iloc[0]
-    use_orders_valid = pd.notna(coupon_totals["쿠폰 사용 주문건수"])
     use_amount_valid = pd.notna(coupon_totals["쿠폰 사용 주문금액"])
     st.markdown('<div class="subsection-title">핵심 지표</div>', unsafe_allow_html=True)
     if coupon_revenue_column is None:
@@ -20900,17 +20899,14 @@ elif menu == "쿠폰사용현황":
                 unsafe_allow_html=True,
             )
 
-    if not use_orders_valid:
-        st.warning(
-            "일부 상품에서 쿠폰 적용건수 합계가 주문건수를 초과합니다. "
-            "쿠폰 적용건수는 표시하지만 주문 단위 사용률·미사용 주문건수는 계산하지 않습니다."
-        )
-    else:
-        st.caption(
-            "쿠폰 사용 주문건수·사용률은 5천원/3천원/기타 쿠폰 적용건수가 "
-            "서로 중복되지 않는 주문 단위 건수라는 전제로 계산됩니다. "
-            "쿠폰 적용건수 합계가 주문건수를 초과하는 행은 집계에서 자동 차단합니다."
-        )
+    st.caption(
+        "쿠폰 사용 주문건수 = 5천원·3천원·기타 쿠폰 적용건수 합계 · "
+        "쿠폰 미사용 주문건수 = 원본 주문건수 − 쿠폰 사용 주문건수 · "
+        "쿠폰 사용률 = 쿠폰 사용 주문건수 ÷ 원본 주문건수. "
+        "취소·반품에 따른 음수와 초과 건수도 원본 부호 그대로 합산하므로 "
+        "사용률이 0~100% 범위를 벗어날 수 있습니다. "
+        "원본 주문건수 합계가 0건인 경우 사용률은 '—'로 표시합니다."
+    )
     st.caption(
         "쿠폰 사용 주문금액 = 상품별 멤버십혜택가 × (5천원+3천원+기타 쿠폰 사용건수) 합계 · "
         "쿠폰 미사용 주문금액 = 원본 주문금액 − 쿠폰 사용 주문금액. "
