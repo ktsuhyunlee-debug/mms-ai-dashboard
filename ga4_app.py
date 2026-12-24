@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""쇼핑라운지 GA 탐색 보고서 v10.5 · 가입/최초 이용/첫구매/재구매 구분 · 일별 구매 전환율.
+"""쇼핑라운지 GA 탐색 보고서 v10.6 · GA4 순차 퍼널 시각화 · 기존 7개 메뉴 유지.
 
 Streamlit Secrets:
 [service_account] json = '''서비스 계정 JSON 전체 내용'''
@@ -1834,13 +1834,173 @@ def stage_by_dimension(cfg,token,start,end,meta,fields,dim):
     return pd.concat(results,ignore_index=True) if results else None
 
 
+def ordered_funnel_report(cfg,token,start,end,page1_field):
+    """A CLOSED user-level GA4 ordered funnel; NOT an in-session funnel.
+
+    Step order is tested by GA4 runFunnelReport. The request never substitutes
+    independent event counts for sequential customers or pretends to scope to
+    a single shopping-lounge visit. Missing steps remain unknown, not 0.
+    """
+    def both(event_name, field_name, match_type, value):
+        return {'andGroup':{'expressions':[
+            {'funnelEventFilter':{'eventName':event_name}},
+            {'funnelFieldFilter':{'fieldName':field_name,
+                'stringFilter':{'matchType':match_type,'value':value}}}
+        ]}}
+
+    first=(both('screen_view',page1_field,'EXACT',LOUNGE_TITLE)
+           if page1_field else
+           both('screen_view','unifiedScreenName','CONTAINS',LOUNGE_TITLE))
+    # These four events are already the app's confirmed analysis targets.
+    # A cart stage is intentionally excluded: add_to_cart has not been verified.
+    steps=[
+        ('방문',first),
+        ('상품 상세',both('screen_view','unifiedScreenName','CONTAINS','>상품상세>')),
+        ('주문 진행',both('begin_checkout','unifiedScreenName','CONTAINS',LOUNGE_TITLE)),
+        ('구매 완료',both('purchase','unifiedScreenName','CONTAINS',PURCHASE_TITLE)),
+    ]
+    payload={'dateRanges':[{'startDate':str(start),'endDate':str(end)}],
+             'funnel':{'isOpenFunnel':False,'steps':[
+                 {'name':name,'filterExpression':filter_} for name,filter_ in steps
+             ]}, 'limit':'20'}
+    try:
+        response=api(cfg,token,':runFunnelReport',payload,alpha=True)
+    except (GAError,TypeError,ValueError,KeyError) as exc:
+        return None, 'GA4 순차 퍼널 조회 실패 · '+str(exc)[:150]
+
+    table=response.get('funnelTable') or {}
+    dims=[z.get('name') for z in table.get('dimensionHeaders',[])]
+    metrics=[z.get('name') for z in table.get('metricHeaders',[])]
+    if 'funnelStepName' not in dims or 'activeUsers' not in metrics:
+        return None,'GA4 순차 퍼널의 필수 응답 열을 확인하지 못했습니다.'
+    dim_index=dims.index('funnelStepName'); metric_index=metrics.index('activeUsers')
+    counts={}
+    for row in table.get('rows',[]):
+        dvals=row.get('dimensionValues',[])
+        mvals=row.get('metricValues',[])
+        if len(dvals)<=dim_index or len(mvals)<=metric_index:continue
+        tag=str(dvals[dim_index].get('value',''))
+        matched=re.match(r'^\s*(\d+)\.',tag)
+        if not matched:continue
+        index=int(matched.group(1))
+        if not 1<=index<=4:continue
+        try:num=float(mvals[metric_index].get('value',''))
+        except (ValueError,TypeError):continue
+        if num<0:continue
+        # Breakdown row duplication is not expected (no breakdown requested).
+        # The dashboard may be shared with a broader audience; protect very
+        # small groups in charts, hover values, tables, and downloads.
+        counts[index]=None if 0<num<10 else num
+    if not counts.get(1):
+        return None,'방문 단계 결과가 없거나 비공개 기준(10명 미만)에 해당합니다.'
+    output=[]
+    for index,(name,_) in enumerate(steps,1):
+        count=counts.get(index)
+        prior=counts.get(index-1) if index>1 else None
+        if index==1:
+            conversion,abandonment=100.0,None
+            left=None
+        elif count is not None and prior is not None and prior>0:
+            conversion=100*count/prior
+            left=max(0.0,prior-count)
+            abandonment=100*left/prior
+        else:
+            conversion=abandonment=left=None
+        output.append({'단계':name,'순차 진입 고객 수':count,
+                       '직전 단계 전환율 (%)':conversion,
+                       '직전 단계 미진행 고객 수':left,
+                       '직전 단계 이탈률 (%)':abandonment})
+    return pd.DataFrame(output),None
+
+
+def render_ordered_funnel_chart(frame):
+    """GA4-like vertical columns: blue continuing, navy not continuing.
+
+    Each column totals the previous step's audience. The first step is 100%.
+    The chart is only drawn from sequential GA4 funnel results; no fake values.
+    """
+    if frame is None or frame.empty:return False
+    audience=pd.to_numeric(frame['순차 진입 고객 수'],errors='coerce').tolist()
+    if not audience or pd.isna(audience[0]) or audience[0]<=0:return False
+    base=float(audience[0]);labels=frame['단계'].astype(str).tolist()
+    converted=[];abandoned=[];conversion_labels=[];exit_labels=[]
+    hover_good=[];hover_drop=[];has_partial=False
+    for i,value in enumerate(audience):
+        prev=audience[i-1] if i>0 else None
+        if pd.isna(value) or (i>0 and pd.isna(prev)):
+            converted.append(None);abandoned.append(None)
+            conversion_labels.append('');exit_labels.append('')
+            hover_good.append('집계 결과 확인 필요')
+            hover_drop.append('집계 결과 확인 필요')
+            has_partial=True
+            continue
+        current=float(value)
+        advance=(current/base)*100
+        lost=max(0.0,float(prev)-current) if i else 0.0
+        converted.append(advance)
+        abandoned.append((lost/base)*100 if i else 0.0)
+        rate=100*current/float(prev) if i and prev>0 else (100.0 if i==0 else None)
+        drop_pct=100*lost/float(prev) if i and prev>0 else None
+        conversion_labels.append(whole_percent(rate) if advance>=9 else '')
+        exit_labels.append(whole_percent(drop_pct) if lost/base*100>=9 and i else '')
+        hover_good.append(f'{labels[i]}<br>순차 진입: {current:,.0f}명<br>직전 단계 전환율: {whole_percent(rate)}')
+        hover_drop.append(f'{labels[i]}<br>직전 단계 미진행: {lost:,.0f}명<br>직전 단계 이탈률: {whole_percent(drop_pct)}' if i else '')
+
+    fig=go.Figure()
+    fig.add_trace(go.Bar(
+        name='전환',x=labels,y=converted,width=.57,marker_color='#326AF2',
+        text=conversion_labels,textposition='inside',insidetextanchor='middle',
+        textfont=dict(color='white',size=13),
+        hovertext=hover_good,hovertemplate='%{hovertext}<extra></extra>'))
+    fig.add_trace(go.Bar(
+        name='이탈',x=labels,y=abandoned,width=.57,marker_color='#0B163C',
+        text=exit_labels,textposition='inside',insidetextanchor='middle',
+        textfont=dict(color='white',size=12),
+        hovertext=hover_drop,hovertemplate='%{hovertext}<extra></extra>'))
+    for i,count in enumerate(audience):
+        if pd.isna(count):label='확인 필요'
+        else:label=f'{count:,.0f}명'
+        fig.add_annotation(x=labels[i],y=108,text=f'<b>{label}</b>',showarrow=False,
+                           font=dict(color='#22334E',size=13))
+    fig.update_layout(
+        barmode='stack',height=445,
+        margin=dict(l=8,r=8,t=68,b=12),
+        paper_bgcolor='rgba(0,0,0,0)',plot_bgcolor='rgba(0,0,0,0)',
+        font=dict(family='Arial, Noto Sans KR, sans-serif',color='#31415B',size=12),
+        legend=dict(orientation='h',y=1.2,x=0,traceorder='normal'),
+        hovermode='closest',
+        xaxis=dict(showgrid=False,showline=False,zeroline=False,
+                   tickfont=dict(size=13,color='#263853')),
+        yaxis=dict(range=[0,114],showticklabels=False,showgrid=False,
+                   zeroline=False,showline=False),
+        bargap=.38,
+        uniformtext=dict(mode='hide',minsize=10),
+    )
+    st.plotly_chart(fig,use_container_width=True,key='v106_ordered_funnel')
+    if has_partial:
+        st.info('일부 단계의 순차 데이터가 없어 해당 막대와 전환·이탈 비율은 표시하지 않았습니다. GA4 이벤트 및 화면 태깅을 확인해 주세요.')
+    return True
+
+
 def conversion_page(cfg,token,start,end,fields,meta):
     st.subheader('구매 전환 분석')
     st.caption('확정 기준: **동일한 쇼핑라운지 방문 구간 내** 방문 → 상품 상세 조회 → 주문 진행 → 구매 완료의 순차 이동.')
-    st.warning('현재 GA4 Data API의 개별 집계값만으로는 동일 방문의 행동 순서가 보장되지 않습니다. '
-               '정확한 단계별 전환율·이탈률은 확인 전까지 임의 계산하지 않습니다.')
-    stage=stage_event_counts(cfg,token,start,end,meta)
+    st.warning('동일 쇼핑라운지 방문 구간(세션) 내 퍼널은 아직 검증되지 않았습니다. '
+               '아래 그래프는 **GA4에서 순서대로 행동한 고객 기준의 참고 퍼널**이며, '
+               '한 고객이 서로 다른 방문에서 다음 단계를 완료했을 수도 있습니다.')
+    st.markdown('#### 단계별 전환·이탈 현황')
+    st.caption('전체 조회 기간 기준 · 방문 → 상품 상세 → 주문 진행 → 구매 완료 · GA4 순차 퍼널')
+    sequential,reason=ordered_funnel_report(cfg,token,start,end,fields.get('page1'))
+    if sequential is None:
+        st.info('순차 퍼널 그래프를 표시할 수 없습니다. '+str(reason or '수집 정보 확인이 필요합니다.'))
+    else:
+        render_ordered_funnel_chart(sequential)
+        st.caption('파란색은 이전 단계에서 다음 단계로 진행한 고객, 진한 남색은 진행하지 않은 고객입니다. '
+                   '각 막대의 전체 높이는 **이전 단계 고객 수**를 기준으로 합니다. '
+                   '장바구니 단계는 이벤트 수집 여부가 확인되지 않아 제외했습니다.')
+        print_compact_table('순차 퍼널 전체 단계 집계',sequential,10)
     st.markdown('#### 단계별 이벤트 참여 고객 · 참고')
+    stage=stage_event_counts(cfg,token,start,end,meta)
     show_dataframe(stage,hide_index=True,use_container_width=True)
     st.caption('이 표의 각 단계 활성 고객 수는 **독립적인 집계**이므로 서로 빼거나 나눠서 전환율·이탈률을 계산하면 안 됩니다.')
     st.markdown('#### 고객 특성별 단계 실적 · 참고')
@@ -1855,7 +2015,8 @@ def conversion_page(cfg,token,start,end,fields,meta):
     st.caption('방문 구간 식별값(session ID 또는 쇼핑라운지 진입 ID), 익명 고객 식별키, '
                '각 단계의 이벤트명·발생 시각·순서, 쇼핑라운지 화면 범위, 주문 ID가 연결되면 '
                '요청한 동일 방문 기준 퍼널을 구현할 수 있습니다. 원본 로그는 공개 대시보드에 노출하지 않습니다.')
-    full_data_tabs([('단계별 집계',stage,'이벤트별 독립 고객 수 · 전환율/이탈률 아님'),
+    full_data_tabs([('GA4 순차 퍼널',sequential,'GA4 순차 사용자 기반 · 동일 방문 세션 검증 전'),
+                    ('단계별 집계',stage,'이벤트별 독립 고객 수 · 전환율/이탈률 아님'),
                     (cat+'별 단계 집계',dim_table,'측정기준별 독립 이벤트 집계 · 소수 집단 비공개')],
                    start,end,'conversion_'+cat)
 
@@ -2327,7 +2488,7 @@ def main():
     with st.sidebar.expander('관리자용 · GA4 필드 진단',expanded=False):
         st.dataframe(pd.DataFrame([{'필드':k,'API 이름':v or '미등록/미확인'} for k,v in fields.items()]),
                      hide_index=True,use_container_width=True)
-    st.caption('v10.5 · 읽기 전용 GA4 Data API · 조회 데이터 10분 캐시 · 확인되지 않은 이벤트 연결/전환율은 계산하지 않습니다. '
+    st.caption('v10.6 · 읽기 전용 GA4 Data API · 조회 데이터 10분 캐시 · 확인되지 않은 이벤트 연결/전환율은 계산하지 않습니다. '
                '전체 데이터 표는 **집계 상세 데이터**이며 원본 고객 로그가 아닙니다.')
 
 
