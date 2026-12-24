@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""쇼핑라운지 GA 탐색 보고서 v10.7 · 구매 이벤트 자동 점검 · 7개 메뉴 유지.
+"""쇼핑라운지 GA 탐색 보고서 v10.9 · 모던 블루 UI · 구매 이벤트 자동 점검 · 7개 메뉴 유지.
 
 Streamlit Secrets:
 [service_account] json = '''서비스 계정 JSON 전체 내용'''
@@ -52,121 +52,238 @@ NAV_CARDS = [
     ("구매 전환 분석", "방문 → 상세 조회 → 장바구니/주문 → 구매", ":material/shopping_cart_checkout:", "conversion"),
 ]
 
-BLUE, TEAL, ORANGE, LIGHT = "#4765D2", "#169C99", "#F6A34F", "#ECF1FB"
+BLUE, TEAL, ORANGE, LIGHT = "#0D60DB", "#69A6F3", "#F0A15C", "#EDF4FF"
 
 st.markdown("""<style>
-/* ─── 쇼핑라운지 GA4 · clean operations design ─── */
-:root{--navy:#1E314F;--muted:#728198;--line:#E5ECF4;--blue:#446BD6;--teal:#169A96;--canvas:#F7F9FD}
-html,body,[data-testid="stAppViewContainer"]{font-family:'Pretendard','Noto Sans KR',sans-serif}
-[data-testid="stAppViewContainer"]{background:#FBFCFF}
-.block-container{padding:4.5rem 2rem 3.4rem!important;max-width:1530px!important}
-header[data-testid="stHeader"]{background:transparent}
+/* 쇼핑라운지 GA 탐색 보고서 · A / Modern Blue
+   Corporate-light presentation: restrained saturated blue, pale slate surfaces.
+   Visual layer only; all GA4 query and metric definitions remain unchanged. */
+:root{
+  color-scheme:light;
+  --navy:#182B4D; --muted:#75849C; --line:#DFE7F3;
+  --blue:#0B5DDB; --teal:#6CA9F9; --canvas:#F6F9FF;
+  --ga-soft:#ECF3FF; --ga-shadow:0 4px 20px rgba(35,75,140,.045)
+}
+html,body,[data-testid="stAppViewContainer"]{
+  font-family:'Pretendard','Noto Sans KR','Apple SD Gothic Neo',sans-serif;
+  color:#1D3150;
+}
+[data-testid="stAppViewContainer"]{background:#F6F9FF!important}
+.block-container{padding:3.65rem 2.0rem 3.1rem!important;max-width:1590px!important}
+header[data-testid="stHeader"]{background:rgba(246,249,255,.94)!important}
 #MainMenu,footer{visibility:hidden}
-section[data-testid="stSidebar"]{background:#F7F9FD;border-right:1px solid #E4EAF4}
-section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"]{padding-top:1.4rem;padding-bottom:1.5rem}
-section[data-testid="stSidebar"] .stButton>button{border-radius:11px}
-/* Sidebar identity */
-.ga-brand{display:flex;align-items:center;gap:12px;margin:2px 0 24px;padding:4px 2px 10px}
-.ga-brand-mark{width:41px;height:41px;flex:0 0 41px;display:grid;place-items:center;border-radius:13px;
- background:linear-gradient(145deg,#3F65D3,#28479E);box-shadow:0 6px 15px rgba(51,86,175,.21);
- color:white;font-size:.93rem;font-weight:850;letter-spacing:-.09em}
-.ga-brand-title{color:#223653;font-size:1.03rem;font-weight:820;letter-spacing:-.035em;line-height:1.4}
-.ga-brand-sub{color:#8794AA;font-size:.68rem;margin-top:2px;letter-spacing:.03em;font-weight:580}
-.ga-sidebar-group{display:flex;justify-content:space-between;align-items:center;color:#8593A7;
- font-size:.66rem;letter-spacing:.095em;font-weight:800;margin:20px 8px 8px;text-transform:uppercase}
-.ga-sidebar-count{color:#A6B2C3;font-variant-numeric:tabular-nums;letter-spacing:0}
-/* Every navigation entry is a real button (keyboard + screen-reader accessible). */
+/* Sidebar: neutral white, blue chosen menu, simple separators. */
+section[data-testid="stSidebar"]{
+  background:#FFF!important;border-right:1px solid #DFE7F2!important;
+}
+section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"]{
+  padding:1.25rem .82rem 1.4rem!important
+}
+.ga-brand{
+  display:flex;align-items:center;gap:11px;
+  margin:0 4px 13px;padding:8px 2px 19px;
+  border-bottom:1px solid #E5EBF5;
+}
+.ga-brand-mark{
+  width:43px;height:43px;flex:0 0 43px;
+  display:grid;place-items:center;border-radius:11px;
+  background:linear-gradient(145deg,#1969E2 0%,#0848B7 100%);
+  color:white;font-size:1.01rem;font-weight:900;letter-spacing:-.065em;
+  box-shadow:0 5px 12px rgba(21,88,203,.17)
+}
+.ga-brand-title{color:#172B4C;font-size:1.06rem;line-height:1.38;font-weight:840;letter-spacing:-.04em}
+.ga-brand-sub{color:#7D8CA4;font-size:.70rem;font-weight:620;margin-top:2px}
+.ga-sidebar-group{
+  display:flex;justify-content:space-between;align-items:center;
+  color:#9AA6BA;font-size:.65rem;font-weight:800;letter-spacing:.12em;
+  margin:21px 11px 9px
+}
+.ga-sidebar-count{color:#AAB6C8;font-variant-numeric:tabular-nums}
 section[data-testid="stSidebar"] [class*="st-key-ga_nav_"]{
-  padding:5px 8px 4px;margin:0 0 3px;border-radius:13px;
-  border:1px solid transparent;transition:background .15s,border-color .15s,box-shadow .15s}
+  padding:3px 6px;margin-bottom:4px;border-radius:11px;
+  border:1px solid transparent;transition:background .16s,border-color .16s;
+}
 section[data-testid="stSidebar"] [class*="st-key-ga_nav_"]:hover{
-  background:#ECF2FF;border-color:#DFE7F7}
+  background:#EEF5FF!important;border-color:#E0EBFA!important;
+}
 section[data-testid="stSidebar"] [class*="st-key-ga_nav_active_"]{
-  background:#E9F0FE;border-color:#D2DEF7;
-  box-shadow:inset 3px 0 0 #476AD6,0 3px 10px rgba(42,75,148,.035)}
+  background:linear-gradient(94deg,#0960DD,#2375E9)!important;
+  border:1px solid #105CCD!important;
+  box-shadow:0 4px 12px rgba(13,91,211,.17)!important;
+}
 section[data-testid="stSidebar"] [class*="st-key-ga_nav_"] .stButton{margin:0}
 section[data-testid="stSidebar"] [class*="st-key-ga_nav_"] .stButton button{
-  width:100%;min-height:43px;justify-content:flex-start;text-align:left;
-  background:transparent!important;border:0!important;box-shadow:none!important;
-  padding:8px 7px;color:#40536F;font-weight:690;font-size:.85rem;
-  letter-spacing:-.025em;white-space:normal!important;line-height:1.38;
-  height:auto!important;max-height:none!important;box-sizing:border-box}
+  background:transparent!important;border:none!important;box-shadow:none!important;
+  padding:9px 7px!important;min-height:45px;height:auto!important;max-height:none!important;
+  width:100%;justify-content:flex-start;text-align:left;
+  color:#536784!important;font-size:.84rem;font-weight:680;letter-spacing:-.02em;
+  white-space:normal!important;line-height:1.35;box-sizing:border-box
+}
 section[data-testid="stSidebar"] [class*="st-key-ga_nav_"] .stButton button [data-testid="stMarkdownContainer"]{
-  min-width:0;max-width:100%;white-space:normal!important;overflow-wrap:break-word;word-break:keep-all;
-  text-overflow:clip!important}
-section[data-testid="stSidebar"] [class*="st-key-ga_nav_"] .stButton button [data-testid="stIconMaterial"]{
-  flex-shrink:0}
-section[data-testid="stSidebar"] [class*="st-key-ga_nav_active_"] .stButton button{
-  color:#2F56BE!important;font-weight:820!important}
-section[data-testid="stSidebar"] [class*="st-key-ga_nav_"] .stButton button:hover{
-  background:transparent!important;color:#2D56BE!important}
+  white-space:normal!important;overflow-wrap:break-word;word-break:keep-all;
+  min-width:0;max-width:100%;text-overflow:clip!important
+}
+section[data-testid="stSidebar"] [class*="st-key-ga_nav_"] .stButton button [data-testid="stIconMaterial"]{flex-shrink:0}
+section[data-testid="stSidebar"] [class*="st-key-ga_nav_active_"] .stButton button,
+section[data-testid="stSidebar"] [class*="st-key-ga_nav_active_"] .stButton button *{
+  color:#FFF!important;font-weight:790!important;
+}
+section[data-testid="stSidebar"] [class*="st-key-ga_nav_idle_"] .stButton button:hover{color:#135AC0!important}
 section[data-testid="stSidebar"] [class*="st-key-ga_nav_"] .stButton button:focus-visible{
-  outline:2px solid #5177DA!important;outline-offset:2px!important}
-.ga-sidebar-divider{height:1px;background:#E4EAF3;margin:20px 5px 16px}
-.ga-sidebar-help{display:flex;gap:9px;align-items:flex-start;padding:11px 12px;border-radius:12px;
- background:#FFF;border:1px solid #E9EDF6;margin:13px 0 6px}
-.ga-sidebar-help-icon{color:#5375C1;font-size:.9rem;line-height:1.25}
-.ga-sidebar-help-heading{color:#405372;font-weight:760;font-size:.74rem;line-height:1.45}
-.ga-sidebar-help-text{color:#8796AB;font-size:.69rem;line-height:1.45;margin-top:3px}
-.ga-side-section-title{font-weight:780;color:#324666;font-size:.84rem;letter-spacing:-.015em;margin:4px 0 8px}
-.ga-connection{background:#EFF5F1;border:1px solid #D8E7DE;border-radius:11px;
- padding:11px 12px;margin:13px 0 7px}
-.ga-connection-line{font-size:.73rem;color:#426958;font-weight:730}
-.ga-connection-line:before{content:"";display:inline-block;background:#39A879;width:7px;height:7px;
- border-radius:50%;margin-right:7px;vertical-align:middle}
-.ga-connection-meta{font-size:.65rem;color:#748B80;margin-top:3px;padding-left:14px}
-section[data-testid="stSidebar"] .stButton>button:not([kind="primary"]){border-color:#DCE4F1}
-@media(max-width:690px){section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"]{padding-top:.9rem}}
-
-/* Hero: a quiet, balanced summary masthead */
-.hero{padding:22px 24px 19px;background:linear-gradient(115deg,#F3F6FF 0%,#F9FBFF 60%,#F0F9F8 100%);border:1px solid #E3EAF6;border-radius:18px;margin:0 0 21px}
-.hero-top{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-bottom:9px}
-.hero-eyebrow{font-size:.69rem;letter-spacing:.10em;font-weight:800;color:#4A68AD}
-.hero-menu{font-size:.70rem;font-weight:750;color:#4160B4;background:#E6EDFF;padding:4px 9px;border-radius:18px}
-.header-title{font-size:clamp(1.48rem,2.3vw,2.05rem);letter-spacing:-.04em;font-weight:830;color:#203554;line-height:1.38;margin:0 0 7px}
-.header-note{font-size:.80rem;color:#6A7B95;line-height:1.55}
-.section-title{font-size:1.03rem;font-weight:800;color:#263A59;margin:1.4rem 0 .28rem;letter-spacing:-.02em}
-[data-testid="stHeading"] h2{font-size:1.36rem!important;letter-spacing:-.035em;color:#203450;padding-top:.15rem}
-[data-testid="stHeading"] h3,[data-testid="stHeading"] h4{font-size:1.08rem!important;letter-spacing:-.025em;color:#253D5D}
-[data-testid="stCaptionContainer"]{color:#8090A4}
-[data-testid="stMetric"]{background:#FFF;border:1px solid var(--line);border-radius:15px;padding:18px 17px;min-height:116px;box-shadow:0 4px 14px rgba(35,55,87,.045)}
-[data-testid="stMetricLabel"] p{font-size:.79rem!important;color:#6F7F96!important;font-weight:650!important}
-[data-testid="stMetricValue"]>div{font-size:clamp(1.2rem,1.8vw,1.67rem)!important;letter-spacing:-.035em;color:var(--navy);font-weight:800!important;white-space:normal;overflow-wrap:anywhere}
-[data-testid="stMetricDelta"]{font-size:.75rem}
-[data-testid="stVerticalBlockBorderWrapper"]>div:has(>div[data-testid="stVerticalBlock"]){border-radius:12px}
-[data-testid="stDataFrame"]{border:1px solid var(--line);border-radius:11px;overflow:hidden;box-shadow:0 1px 5px rgba(38,62,89,.025)}
-[data-testid="stTabs"] [data-baseweb="tab-list"]{gap:10px;border-bottom:1px solid var(--line)}
-[data-testid="stTabs"] button[role="tab"]{font-weight:700;color:#667792}
-[data-testid="stTabs"] button[aria-selected="true"]{color:#426BD7!important}
-[data-testid="stSegmentedControl"]{margin-bottom:.3rem}
-[data-testid="stSelectbox"]>div{border-radius:10px}
-[data-testid="stAlert"]{border-radius:11px}
-.stDownloadButton button{border-radius:10px;border-color:#CBD8EB;font-weight:650}
-.stDownloadButton button:hover{border-color:#7D9DE5;background:#F2F6FF}
-hr{border-color:#E8EEF5!important;margin:1.3rem 0}
-/* Legacy analysis boxes are retained for compatibility. */
-.kpi-overview{display:flex;flex-direction:column;gap:12px;width:100%;margin:12px 0 18px;clear:both}
+  outline:2px solid #80B4FC!important;outline-offset:2px!important;
+}
+.ga-sidebar-divider{height:1px;background:#E4EBF4;margin:17px 8px 14px}
+.ga-sidebar-help{
+  display:flex;gap:9px;align-items:flex-start;padding:12px 13px;
+  border-radius:10px;background:#F5F8FE;border:1px solid #E6EDF9;margin:10px 1px 8px
+}
+.ga-sidebar-help-icon{color:#1964CA;font-size:.92rem;line-height:1.3}
+.ga-sidebar-help-heading{color:#364F75;font-weight:780;font-size:.75rem;line-height:1.4}
+.ga-sidebar-help-text{color:#8191A7;font-size:.71rem;line-height:1.5;margin-top:4px}
+.ga-connection{
+  background:#F0F6FF;border:1px solid #DDE9FA;border-radius:10px;
+  padding:12px 13px;margin:10px 0 7px
+}
+.ga-connection-line{font-size:.75rem;color:#2F5F9C;font-weight:760}
+.ga-connection-line:before{
+  content:"";display:inline-block;background:#20AE76;width:7px;height:7px;
+  border-radius:50%;margin-right:8px;vertical-align:middle
+}
+.ga-connection-meta{font-size:.68rem;color:#7D91AD;margin-top:3px;padding-left:15px}
+section[data-testid="stSidebar"] .stButton>button:not([kind="primary"]):not([data-testid]){
+  border-radius:9px
+}
+/* Report heading: concise, horizontal blue hierarchy, no colored hero slab. */
+.hero{
+  background:transparent;border:0;border-radius:0;box-shadow:none;
+  padding:5px 3px 15px;margin:0 0 11px;
+}
+.hero-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:5px}
+.hero-eyebrow{color:#4575C2;font-size:.72rem;letter-spacing:.12em;font-weight:800}
+.hero-menu{
+  color:#3565AB;background:#E8F1FF;border:1px solid #D5E4FA;
+  border-radius:5px;font-size:.69rem;font-weight:790;padding:3px 8px
+}
+.header-title{
+  color:#172B4B;font-size:clamp(1.65rem,2.25vw,2.14rem);
+  font-weight:850;letter-spacing:-.045em;line-height:1.35;margin:0 0 5px
+}
+.header-note{font-size:.80rem;color:#75859D;line-height:1.5}
+/* Date controls: visible just below each menu title, never buried in navigation. */
+[class*="st-key-ga_top_filters"]{
+  background:#FFF!important;border:1px solid #DCE6F4!important;
+  border-radius:14px!important;padding:13px 18px 12px!important;
+  margin:0 0 24px!important;box-shadow:var(--ga-shadow);
+}
+[class*="st-key-ga_top_filters"] [data-testid="stWidgetLabel"] p{
+  color:#566C90!important;font-weight:720!important;font-size:.75rem!important;
+}
+[class*="st-key-ga_top_filters"] [data-testid="stCheckbox"]{margin-top:19px}
+[class*="st-key-ga_top_filters"] [data-testid="stExpander"]{
+  border:0!important;border-top:1px solid #E9EFF8!important;
+  border-radius:0!important;margin-top:7px
+}
+[class*="st-key-ga_top_filters"] [data-testid="stSelectbox"] > div{
+  border-radius:8px
+}
+.ga-filter-heading{color:#255080;font-size:.85rem;font-weight:830;margin-bottom:8px}
+.ga-filter-heading span{color:#91A0B7;font-size:.72rem;font-weight:580;margin-left:10px}
+.ga-period-display{
+  display:flex;flex-direction:column;justify-content:center;gap:3px;
+  min-height:60px;padding:8px 13px;background:#F5F9FF;
+  border:1px solid #DFE9F8;border-radius:8px
+}
+.ga-period-caption{font-size:.67rem;color:#8396B2;font-weight:620}
+.ga-period-value{font-size:.95rem;font-weight:820;letter-spacing:-.03em;
+  color:#254676;font-variant-numeric:tabular-nums}
+.ga-compare-label{font-size:.73rem;color:#7388A8;font-weight:630;padding-bottom:2px}
+/* White analytics panels, thin blue edge, precise large numbers. */
+.section-title{font-size:1.04rem;font-weight:810;color:#243958;margin:1.28rem 0 .38rem;letter-spacing:-.02em}
+[data-testid="stHeading"] h2,[data-testid="stHeading"] h3,[data-testid="stHeading"] h4{
+  color:#233857!important;letter-spacing:-.035em
+}
+[data-testid="stHeading"] h2{font-size:1.28rem!important}
+[data-testid="stHeading"] h3,[data-testid="stHeading"] h4{font-size:1.05rem!important}
+[data-testid="stCaptionContainer"]{color:#8695AA}
+[data-testid="stMetric"]{
+  position:relative;border:1px solid #DFE7F3;border-radius:14px;
+  background:#FFF;padding:20px 17px 17px;min-height:120px;
+  box-shadow:var(--ga-shadow);overflow:hidden
+}
+[data-testid="stMetric"]:before{
+  content:"";position:absolute;width:34px;height:4px;left:17px;top:0;
+  background:#1167E5;border-radius:0 0 6px 6px
+}
+[data-testid="stMetricLabel"] p{
+  font-size:.79rem!important;color:#7386A2!important;font-weight:700!important
+}
+[data-testid="stMetricValue"]>div{
+  font-size:clamp(1.18rem,1.85vw,1.72rem)!important;
+  font-weight:845!important;color:#1B2F50!important;
+  letter-spacing:-.04em;white-space:normal;overflow-wrap:anywhere
+}
+[data-testid="stMetricDelta"]{font-size:.74rem}
+.kpi-overview{display:flex;flex-direction:column;gap:12px;width:100%;margin:13px 0 18px;clear:both}
 .kpi-overview-row{display:grid;gap:12px;align-items:stretch;min-width:0}
 .kpi-overview-row.row-five{grid-template-columns:repeat(5,minmax(0,1fr))}
 .kpi-overview-row.row-four{grid-template-columns:repeat(4,minmax(0,1fr))}
-.kpi{box-sizing:border-box;border:1px solid #E5EBF5;border-radius:14px;background:#FFF;min-width:0;min-height:134px;padding:14px;display:flex;flex-direction:column;gap:4px}
-.kpi-name{color:#72829A;font-size:.78rem;font-weight:650}
-.kpi-value{color:#1E3150;font-size:clamp(1.15rem,1.55vw,1.6rem);font-weight:790}
-.kpi-foot{font-size:.7rem;color:#7F8EA6;line-height:1.5;margin-top:auto}
-.kpi-delta{font-weight:700;font-size:.73rem}.kpi-delta.up{color:#187F6E}.kpi-delta.down{color:#C05D55}
+.kpi{
+  box-sizing:border-box;min-width:0;min-height:128px;display:flex;flex-direction:column;
+  gap:5px;padding:15px 15px;border:1px solid #DEE7F4;border-radius:13px;
+  background:#FFF;box-shadow:var(--ga-shadow)
+}
+.kpi:before{content:"";width:29px;height:3px;border-radius:3px;background:#1666DE;display:block;margin-bottom:3px}
+.kpi-name{color:#7486A1;font-size:.77rem;font-weight:680}
+.kpi-value{color:#1B3154;font-weight:830;font-size:clamp(1.12rem,1.65vw,1.65rem)}
+.kpi-foot{font-size:.70rem;color:#8B9AB0;line-height:1.5;margin-top:auto}
+.kpi-delta{font-weight:730;font-size:.74rem}.kpi-delta.up{color:#187A5B}.kpi-delta.down{color:#D15C5C}
 .insight-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
-.insight-card{background:#F7F9FD;border:1px solid #E8EEF6;border-radius:12px;padding:15px}
-.insight-head{font-size:.72rem;color:#6C7E98;font-weight:650}.insight-body{color:#273956;font-size:.87rem;font-weight:660}
-.device-split{display:flex;flex-direction:column;gap:10px;margin:5px 0 3px}
-.device-entry{background:#F8FAFE;border:1px solid #E7EDF7;border-radius:10px;padding:10px 12px}
-.device-title{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:.78rem;color:#324561;font-weight:680}
-.device-total{font-size:.94rem;color:#203755;font-weight:790;white-space:nowrap}
-.device-note{font-size:.69rem;color:#75849B;margin-top:5px}.device-bar{height:6px;background:#E9EEF8;border-radius:10px;margin-top:7px;overflow:hidden}
-.device-fill{height:100%;background:#5A79D1;border-radius:10px}
-@media(max-width:1080px){.block-container{padding:4.4rem 1.1rem 3rem!important}.kpi-overview-row.row-five,.kpi-overview-row.row-four{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:690px){.block-container{padding:4.2rem .8rem 2.5rem!important}.hero{padding:17px}.header-title{font-size:1.46rem}[data-testid="stMetric"]{padding:12px;min-height:102px}[data-testid="stMetricValue"]>div{font-size:1.23rem!important}}
-</style>""", unsafe_allow_html=True)
-
+.insight-card{background:#FFF;border:1px solid #DDE7F5;border-radius:11px;padding:15px;box-shadow:var(--ga-shadow)}
+.insight-head{font-size:.73rem;color:#7486A1;font-weight:660}
+.insight-body{font-size:.88rem;color:#2B4164;font-weight:690}
+.device-split{display:flex;flex-direction:column;gap:9px;margin:5px 0 3px}
+.device-entry{background:#F8FBFF;border:1px solid #E3EBF7;border-radius:9px;padding:10px 12px}
+.device-title{display:flex;justify-content:space-between;align-items:center;gap:8px;color:#3C567A;font-size:.78rem;font-weight:700}
+.device-total{color:#23416C;font-size:.92rem;font-weight:800;white-space:nowrap}
+.device-note{font-size:.69rem;color:#8193AC;margin-top:5px}
+.device-bar{height:6px;background:#E6EDF9;border-radius:10px;overflow:hidden;margin-top:7px}
+.device-fill{height:100%;background:#2779E8;border-radius:10px}
+/* Chart surfaces used only on home; other analyses retain their own controls. */
+[class*="st-key-ga_home_trend"],[class*="st-key-ga_home_device"]{
+  background:#FFF!important;border:1px solid #DFE7F4!important;
+  border-radius:13px!important;padding:15px 16px 9px!important;
+  box-shadow:var(--ga-shadow)
+}
+[class*="st-key-ga_home_trend"] [data-testid="stHeading"] h4,
+[class*="st-key-ga_home_device"] [data-testid="stHeading"] h4{margin-top:0}
+[data-testid="stDataFrame"]{
+  border:1px solid #DDE6F3;border-radius:10px;overflow:hidden;
+  box-shadow:0 1px 5px rgba(35,66,116,.025)
+}
+[data-testid="stTabs"] [data-baseweb="tab-list"]{gap:10px;border-bottom:1px solid #DCE6F4}
+[data-testid="stTabs"] button[role="tab"]{color:#7485A0;font-weight:700}
+[data-testid="stTabs"] button[aria-selected="true"]{color:#0C62DB!important}
+[data-testid="stSegmentedControl"]{margin-bottom:.28rem}
+[data-testid="stSelectbox"]>div{border-radius:9px}
+[data-testid="stAlert"]{border-radius:10px}
+.stDownloadButton button{border-radius:9px;border-color:#CCDAEE;color:#2A5D9E;font-weight:720}
+.stDownloadButton button:hover{border-color:#7EACF5;background:#F0F6FF}
+hr{border-color:#E7EEF8!important;margin:1.2rem 0}
+@media(max-width:1100px){
+  .block-container{padding:3.55rem 1.1rem 2.8rem!important}
+  .kpi-overview-row.row-five,.kpi-overview-row.row-four{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:690px){
+  .block-container{padding:3.5rem .85rem 2.6rem!important}
+  .header-title{font-size:1.50rem}
+  .ga-period-value{font-size:.82rem}
+  [data-testid="stMetric"]{min-height:103px;padding:16px 12px 12px}
+  [data-testid="stMetricValue"]>div{font-size:1.21rem!important}
+  [class*="st-key-ga_top_filters"]{padding:12px!important}
+  [class*="st-key-ga_top_filters"] [data-testid="stCheckbox"]{margin-top:0}
+}
+</style>
+""", unsafe_allow_html=True)
 
 
 CUSTOMER_FIELD_ALIASES={
@@ -1028,45 +1145,90 @@ def merged_product_catalog(cfg,token,start,end):
 
 
 def choose_dates():
+    """One global, persistently keyed period toolbar at the top of every menu.
+
+    Controls render in the main page instead of the sidebar. Widget keys are
+    shared across the seven sections so changing a menu preserves date choices.
+    """
     today=dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).date()
     yesterday=today-dt.timedelta(days=1)
-    with st.sidebar:
-        st.markdown('<div class="ga-side-section-title">분석 기간</div>',unsafe_allow_html=True)
-        preset=st.selectbox('조회 구간',['30일','7일','90일','어제','오늘','직접 선택'],
-                           label_visibility='collapsed',key='v6_preset')
-        if preset=='직접 선택':
-            interval=st.date_input('시작일 ~ 종료일',(yesterday-dt.timedelta(days=29),yesterday),
-                                   max_value=today,format='YYYY/MM/DD',key='v6_dates')
-            if not isinstance(interval,(tuple,list)) or len(interval)!=2:
-                st.info('시작일과 종료일을 모두 지정해 주세요.');st.stop()
-            start,end=interval
-        elif preset=='오늘':start=end=today
-        elif preset=='어제':start=end=yesterday
+    with st.container(key='ga_top_filters'):
+        st.markdown(
+            '<div class="ga-filter-heading">분석 기간'
+            '<span>전체 메뉴 공통 · 변경 즉시 조회</span></div>',
+            unsafe_allow_html=True)
+        preset_col,dates_col,compare_col=st.columns([1.1,2.15,.85],gap='medium')
+        with preset_col:
+            preset=st.selectbox(
+                '빠른 기간 선택', ['30일','7일','90일','어제','오늘','직접 선택'],
+                key='v6_preset')
+        if preset=='오늘':
+            start=end=today
+        elif preset=='어제':
+            start=end=yesterday
+        elif preset=='직접 선택':
+            with dates_col:
+                selected=st.date_input(
+                    '직접 날짜 설정', (yesterday-dt.timedelta(days=29),yesterday),
+                    max_value=today,format='YYYY/MM/DD',key='v6_dates')
+            if not isinstance(selected,(tuple,list)) or len(selected)!=2:
+                st.info('분석 시작일과 종료일을 모두 선택해 줘.');st.stop()
+            start,end=selected
         else:
-            length={'7일':7,'30일':30,'90일':90}[preset]
-            end=yesterday;start=end-dt.timedelta(days=length-1)
+            days={'7일':7,'30일':30,'90일':90}[preset]
+            end=yesterday
+            start=end-dt.timedelta(days=days-1)
         if start>end:start,end=end,start
-        st.caption(f'{start:%Y.%m.%d} ~ {end:%Y.%m.%d}')
-        do_compare=st.checkbox('비교 기간 표시',value=True,key='ga4_compare_v6')
-        if do_compare:
-            basis=st.selectbox('비교 기준',['직전 동일 기간','전월 같은 날짜','비교 기간 직접 지정'],key='ga4_compare_basis_v6')
-            if basis=='전월 같은 날짜':
+        with dates_col:
+            if preset!='직접 선택':
+                st.markdown(
+                    '<div class="ga-period-display">'
+                    '<span class="ga-period-caption">현재 조회 기간</span>'
+                    f'<span class="ga-period-value">{start:%Y.%m.%d} — {end:%Y.%m.%d}</span>'
+                    '</div>',unsafe_allow_html=True)
+        with compare_col:
+            compare=st.checkbox('비교 기간 표시',value=True,key='ga4_compare_v6')
+        if compare:
+            basis=st.session_state.get('ga4_compare_basis_v6','직전 동일 기간')
+            with st.expander('비교 기준 상세 설정',expanded=False):
+                basis=st.selectbox(
+                    '비교 기준', ['직전 동일 기간','전월 같은 날짜','비교 기간 직접 지정'],
+                    key='ga4_compare_basis_v6')
+                if basis=='비교 기간 직접 지정':
+                    previous=previous_period(start,end)
+                    chosen=st.date_input(
+                        '비교 기간 선택',previous,max_value=today,
+                        format='YYYY/MM/DD',key='ga4_compare_custom_v6')
+                    if isinstance(chosen,(tuple,list)) and len(chosen)==2:
+                        prior_start,prior_end=chosen
+                    else:
+                        prior_start,prior_end=previous
+                elif basis=='전월 같은 날짜':
+                    from dateutil.relativedelta import relativedelta
+                    prior_start=start-relativedelta(months=1)
+                    prior_end=end-relativedelta(months=1)
+                else:
+                    prior_start,prior_end=previous_period(start,end)
+            # Also recompute the automatic comparison on every rerun, including
+            # when its settings expander is collapsed.
+            if basis=='직전 동일 기간':
+                prior_start,prior_end=previous_period(start,end)
+            elif basis=='전월 같은 날짜':
                 from dateutil.relativedelta import relativedelta
                 prior_start=start-relativedelta(months=1)
                 prior_end=end-relativedelta(months=1)
-            elif basis=='비교 기간 직접 지정':
-                previous=previous_period(start,end)
-                choice=st.date_input('비교 기간 선택',previous,max_value=today,
-                                     format='YYYY/MM/DD',key='ga4_compare_custom_v6')
-                if isinstance(choice,(tuple,list)) and len(choice)==2:prior_start,prior_end=choice
-                else:prior_start,prior_end=previous
-            else:prior_start,prior_end=previous_period(start,end)
             if prior_start>prior_end:prior_start,prior_end=prior_end,prior_start
             st.session_state['ga4_compare_dates_v6']=(prior_start,prior_end)
-            if (prior_end-prior_start).days != (end-start).days:
-                st.caption('비교 기간 일수가 달라 증감률에 기간 길이 차이가 반영됩니다.')
-        else:st.session_state.pop('ga4_compare_dates_v6',None)
-        if end==today:st.caption('오늘 데이터는 GA4 처리 중이어서 일부 늦게 반영될 수 있어요.')
+            st.markdown(
+                f'<div class="ga-compare-label">비교 · {prior_start:%Y.%m.%d} — '
+                f'{prior_end:%Y.%m.%d} · {html.escape(basis)}</div>',
+                unsafe_allow_html=True)
+            if (prior_end-prior_start).days!=(end-start).days:
+                st.caption('비교 기간 길이가 달라 증감률에 기간 차이가 반영됩니다.')
+        else:
+            st.session_state.pop('ga4_compare_dates_v6',None)
+        if end==today:
+            st.caption('오늘 GA4 데이터는 수집·처리 중이라 일부 수치가 늦게 반영될 수 있습니다.')
     return start,end
 
 
@@ -1391,6 +1553,51 @@ def daily_merge(cfg,token,start,end,meta,period='일별'):
     return None
 
 
+
+def render_overview_device_donut(operating):
+    """Real OS counts, not a reconstructed GA4-user denominator.
+
+    A user on Android and iOS may appear in both categories. Unknown and
+    suppressed values are not inferred. This chart is presentation only.
+    """
+    st.markdown('#### 기기별 이용 비중')
+    if operating is None or operating.empty:
+        st.info('Android / iOS 이용 데이터를 조회할 수 없습니다.')
+        return
+    required={'분류','방문 고객 수'}
+    if not required.issubset(operating.columns):
+        st.info('운영체제별 이용 수치를 확인할 수 없습니다.')
+        return
+    frame=operating[['분류','방문 고객 수']].copy()
+    frame['분류']=frame['분류'].astype(str).str.strip()
+    frame['방문 고객 수']=pd.to_numeric(frame['방문 고객 수'],errors='coerce')
+    frame=frame[frame['분류'].str.lower().isin(['android','ios'])]
+    frame=frame.dropna(subset=['방문 고객 수'])
+    frame=frame[frame['방문 고객 수']>0]
+    if frame.empty:
+        st.info('Android / iOS의 공개 가능한 수치가 없습니다.')
+        return
+    frame['os_key']=frame['분류'].str.lower()
+    frame=frame.groupby('os_key',as_index=False)['방문 고객 수'].sum()
+    frame['운영체제']=frame['os_key'].map({'android':'Android','ios':'iOS'})
+    colors=[BLUE if name=='Android' else '#91BEFA' for name in frame['운영체제']]
+    fig=go.Figure(go.Pie(
+        labels=frame['운영체제'],values=frame['방문 고객 수'],hole=.69,
+        sort=False,textinfo='none',marker=dict(colors=colors,line=dict(color='#FFFFFF',width=3)),
+        hovertemplate='%{label}<br>%{value:,.0f}명 · %{percent}<extra></extra>'
+    ))
+    fig.update_layout(
+        height=273,margin=dict(l=3,r=3,t=4,b=0),
+        paper_bgcolor='rgba(0,0,0,0)',plot_bgcolor='rgba(0,0,0,0)',
+        showlegend=True,legend=dict(orientation='h',x=.5,xanchor='center',y=-.03,
+                                    font=dict(color='#506786',size=12)),
+        annotations=[dict(text='Android / iOS<br>이용 비중',x=.5,y=.5,
+                          font=dict(color='#315178',size=12),showarrow=False)]
+    )
+    st.plotly_chart(fig,use_container_width=True,config={'displayModeBar':False})
+    st.caption('Android·iOS 공개 수치 합계 기준. 두 기기 이용 고객은 중복될 수 있어요.')
+
+
 def main_page(cfg,token,start,end,fields,meta):
     st.subheader('쇼핑라운지 한눈에 보기')
     st.caption('쇼핑라운지 화면 방문과 주문완료 화면 구매를 구분하여 집계합니다.')
@@ -1421,27 +1628,37 @@ def main_page(cfg,token,start,end,fields,meta):
             diffs.append(f'{title} {whole_percent(dr,signed=True)}' if dr is not None else f'{title} 비교 불가')
         st.caption('직전 기간 비교 · '+'  |  '.join(diffs))
 
-    st.markdown('#### 방문·구매 추이')
-    a,b=st.columns([1,1])
-    with a:period=st.segmented_control('집계 단위',['일별','주별','월별'],default='일별',key='v10_home_period')
-    with b:metric_label=st.selectbox('지표',['방문 고객 수','세션 수','구매 고객 수','구매 건수','구매금액','구매 전환율'],key='v10_home_metric')
-    period=period or '일별'
-    base=daily_merge(cfg,token,start,end,meta,period)
-    cols={'방문 고객 수':'activeUsers','세션 수':'sessions','구매 고객 수':'totalPurchasers',
-          '구매 건수':'transactions','구매금액':GROSS_REVENUE}
-    if metric_label=='구매 전환율':
-        st.info('고유 고객 기준 구매 전환율은 각 일·주·월의 방문→구매 고객 연결이 필요하여, 집계값을 나누어 만든 추정 곡선을 표시하지 않습니다.')
-    elif base is not None and not base.empty:
-        trend_plot(base,cols[metric_label],period,f'v10_home_trend_{metric_label}_{period}')
-    else:
-        st.info('해당 집계 단위의 방문·구매 데이터를 조회할 수 없습니다.')
-
-    st.markdown('#### 고객 구성')
+    # A / Modern Blue: trend + authentic OS distribution in a balanced row.
     gender,age,operating=profile_summary(cfg,token,start,end,meta,fields)
-    a,b,c=st.columns(3,gap='small')
+    chart_left,chart_right=st.columns([1.8,1],gap='medium')
+    with chart_left:
+        with st.container(key='ga_home_trend'):
+            st.markdown('#### 방문·구매 추이')
+            a,b=st.columns([1,1.2],gap='small')
+            with a:
+                period=st.segmented_control('집계 단위',['일별','주별','월별'],
+                    default='일별',key='v10_home_period') or '일별'
+            with b:
+                metric_label=st.selectbox('지표',
+                    ['방문 고객 수','세션 수','구매 고객 수','구매 건수','구매금액','구매 전환율'],
+                    key='v10_home_metric')
+            base=daily_merge(cfg,token,start,end,meta,period)
+            cols={'방문 고객 수':'activeUsers','세션 수':'sessions','구매 고객 수':'totalPurchasers',
+                  '구매 건수':'transactions','구매금액':GROSS_REVENUE}
+            if metric_label=='구매 전환율':
+                st.info('고유 고객 기준 구매 전환율은 각 일·주·월의 방문→구매 고객 연결이 필요하여, 집계값을 나누어 만든 추정 곡선을 표시하지 않습니다.')
+            elif base is not None and not base.empty:
+                trend_plot(base,cols[metric_label],period,
+                           f'v10_home_trend_{metric_label}_{period}')
+            else:
+                st.info('해당 집계 단위의 방문·구매 데이터를 조회할 수 없습니다.')
+    with chart_right:
+        with st.container(key='ga_home_device'):
+            render_overview_device_donut(operating)
+    st.markdown('#### 고객 구성')
+    a,b=st.columns(2,gap='medium')
     with a:print_compact_table('성별',gender,6)
     with b:print_compact_table('연령',age,9)
-    with c:print_compact_table('Android / iOS',operating,8)
     source_note('고객 특성은 회원 정보와 GA4 추정값을 분리합니다. 구매 고객·구매금액은 주문완료 이벤트 측정기준이 호환될 때만 표시됩니다. 10명 미만 집단 비공개.')
 
     st.markdown('#### 인기 콘텐츠 TOP 5')
@@ -2004,12 +2221,12 @@ def render_ordered_funnel_chart(frame):
 
     fig=go.Figure()
     fig.add_trace(go.Bar(
-        name='전환',x=labels,y=converted,width=.57,marker_color='#326AF2',
+        name='전환',x=labels,y=converted,width=.57,marker_color=BLUE,
         text=conversion_labels,textposition='inside',insidetextanchor='middle',
         textfont=dict(color='white',size=13),
         hovertext=hover_good,hovertemplate='%{hovertext}<extra></extra>'))
     fig.add_trace(go.Bar(
-        name='이탈',x=labels,y=abandoned,width=.57,marker_color='#0B163C',
+        name='이탈',x=labels,y=abandoned,width=.57,marker_color='#243B63',
         text=exit_labels,textposition='inside',insidetextanchor='middle',
         textfont=dict(color='white',size=12),
         hovertext=hover_drop,hovertemplate='%{hovertext}<extra></extra>'))
@@ -2482,7 +2699,7 @@ def render_sidebar_navigation():
     with st.sidebar:
         st.markdown(
             '<div class="ga-brand">'
-            '<div class="ga-brand-mark">SL</div>'
+            '<div class="ga-brand-mark">kt</div>'
             '<div><div class="ga-brand-title">쇼핑라운지</div>'
             '<div class="ga-brand-sub">GA 탐색 보고서</div></div>'
             '</div>',unsafe_allow_html=True)
@@ -2505,7 +2722,7 @@ def render_sidebar_navigation():
             style='active' if active else 'idle'
             with st.container(key=f'ga_nav_{style}_{slug}'):
                 st.button(
-                    f'{index+1:02d}  {name}',
+                    f'{index+1:02d}  {NAV_CARDS[index][0]}',
                     icon=icon,
                     key=f'ga_nav_button_{slug}',
                     help=description,
@@ -2520,7 +2737,7 @@ def render_sidebar_navigation():
             '<div class="ga-sidebar-help">'
             '<span class="ga-sidebar-help-icon">ⓘ</span>'
             '<div><div class="ga-sidebar-help-heading">사용 방법</div>'
-            '<div class="ga-sidebar-help-text">메뉴 선택 → 상세 분석 → 하단 전체 데이터 다운로드</div>'
+            '<div class="ga-sidebar-help-text">메뉴 선택 → 상단 기간 설정 → 상세 분석·다운로드</div>'
             '</div></div>',unsafe_allow_html=True)
     return chosen
 
@@ -2541,7 +2758,6 @@ def main():
     # The table report uses a wider canvas, so key numbers fit on one line.
     if chosen==MENUS[1]:
         st.markdown('<style>.block-container{max-width:1900px!important;padding-left:1.3rem!important;padding-right:1.3rem!important}</style>',unsafe_allow_html=True)
-    start,end=choose_dates()
     with st.sidebar:
         if st.button('최신 데이터 다시 조회',icon=':material/refresh:',
                      key='ga_nav_refresh_v102',use_container_width=True):
@@ -2554,14 +2770,16 @@ def main():
             '<div class="ga-connection-line">GA4 데이터 연결</div>'
             '<div class="ga-connection-meta">읽기 전용 · 속성 '+html.escape(str(cfg['property']))+'</div>'
             '</div>',unsafe_allow_html=True)
+    menu_idx=MENUS.index(chosen)
     st.markdown(
         '<div class="hero"><div class="hero-top">'
-        '<span class="hero-eyebrow">SHOPPING LOUNGE · ANALYTICS</span>'
-        '<span class="hero-menu">'+html.escape(chosen)+'</span></div>'
-        '<div class="header-title">쇼핑라운지 GA 탐색 보고서</div>'
-        '<div class="header-note">'+html.escape(NAV_HELP[MENUS.index(chosen)])+
-        ' &nbsp; · &nbsp; '+start.strftime('%Y.%m.%d')+' ~ '+end.strftime('%Y.%m.%d')+'</div></div>', 
+        '<span class="hero-eyebrow">SHOPPING LOUNGE / GA4 EXPLORER</span>'
+        f'<span class="hero-menu">REPORT {menu_idx+1:02d} / 07</span></div>'
+        '<div class="header-title">'+f'{menu_idx+1:02d}. '+html.escape(NAV_CARDS[menu_idx][0])+'</div>'
+        '<div class="header-note">'+html.escape(NAV_HELP[menu_idx])+'</div></div>',
         unsafe_allow_html=True)
+    # A shared top-of-page period toolbar appears on every menu, before the data.
+    start,end=choose_dates()
     try:
         meta=metadata(cfg,token)
     except GAError as e:
@@ -2573,7 +2791,7 @@ def main():
     with st.sidebar.expander('관리자용 · GA4 필드 진단',expanded=False):
         st.dataframe(pd.DataFrame([{'필드':k,'API 이름':v or '미등록/미확인'} for k,v in fields.items()]),
                      hide_index=True,use_container_width=True)
-    st.caption('v10.7 · 읽기 전용 GA4 Data API · 조회 데이터 10분 캐시 · 확인되지 않은 이벤트 연결/전환율은 계산하지 않습니다. '
+    st.caption('v10.9 · 모던 블루 · 읽기 전용 GA4 Data API · 조회 데이터 10분 캐시 · 확인되지 않은 이벤트 연결/전환율은 계산하지 않습니다. '
                '전체 데이터 표는 **집계 상세 데이터**이며 원본 고객 로그가 아닙니다.')
 
 
