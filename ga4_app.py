@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""쇼핑라운지 GA 탐색 보고서 v11.4 · 네이비 인사이트 UI · C+B 퍼널 · 구매 이벤트 자동 점검 · 7개 메뉴 유지.
+"""쇼핑라운지 GA 탐색 보고서 v11.5 · 네이비 인사이트 UI · C+B 퍼널 · 구매 이벤트 자동 점검 · 7개 메뉴 유지.
 
 Streamlit Secrets:
 [service_account] json = '''서비스 계정 JSON 전체 내용'''
@@ -55,7 +55,7 @@ NAV_CARDS = [
 BLUE, TEAL, ORANGE, LIGHT = "#294A7B", "#A8C2E8", "#D1A063", "#E9EFF7"
 
 st.markdown("""<style>
-/* Shopping Lounge GA4 · Navy Insight (reference-led redesign, v11.2) */
+/* Shopping Lounge GA4 · Navy Insight (flat minimal redesign, v11.5) */
 :root{
  --forest:#121923;--forest2:#08172F;--green:#294A7B;--green2:#063F9A;
  --mint:#A6C2E8;--mint-soft:#E8EFF8;--line:#E3E6E9;--ink:#171F2C;
@@ -274,6 +274,25 @@ hr{border-color:#E8EBEF!important;margin:1.35rem 0}
  .header-title{font-size:1.63rem}
  [class*="st-key-ga_top_filters"]{padding:12px!important}
 }
+
+/* Flat UI: shared across all seven menus. */
+[data-testid="stMetric"]{background:transparent!important;border:0!important;box-shadow:none!important;border-radius:0!important;padding:8px 2px!important;min-height:0!important}
+.ga-home-kpi,.kpi,.insight-card,.device-entry{box-shadow:none!important;border:0!important;border-radius:0!important;background:transparent!important;min-height:0!important;padding:12px 14px!important}
+.ga-home-kpi,.kpi{border-bottom:1px solid #DCE4EF!important}
+.ga-home-kpi{min-height:108px!important}
+[class*="st-key-ga_home_journey"],[class*="st-key-ga_home_trend"],[class*="st-key-ga_home_hours"],[class*="st-key-ga_home_device"],[class*="st-key-ga_home_gender"],[class*="st-key-ga_home_rank"]{box-shadow:none!important;border:0!important;border-top:1px solid #DCE4EF!important;border-radius:0!important;background:transparent!important;padding:12px 2px 4px!important}
+[data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p,.ga-panel-caption,.ga-panel-section,.ga-kpi-source,.kpi-foot{color:#58677B!important}
+.ga-journey{display:grid;grid-template-columns:repeat(var(--steps),minmax(0,1fr));gap:0;margin:8px 0 12px}
+.ga-journey-stage{text-align:center;padding:8px 12px;position:relative;min-width:0}
+.ga-journey-stage+.ga-journey-stage{border-left:1px solid #DCE4EF}
+.ga-journey-icon{display:grid;place-items:center;margin:0 auto 8px;width:40px;height:40px;border-radius:50%;background:#294A7B;color:white}
+.ga-journey-icon svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.ga-journey-name{font-size:.83rem;font-weight:750;color:#294A7B;min-height:2.5em}
+.ga-journey-value{font-size:clamp(1.1rem,2vw,1.8rem);font-weight:850;color:#111D35;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.ga-journey-meta{font-size:.76rem;color:#58677B;margin-top:4px;line-height:1.65}
+.ga-journey-total{display:flex;justify-content:space-between;align-items:center;border-top:1px solid #DCE4EF;padding:10px 4px;color:#294A7B;font-weight:750}
+.ga-journey-total strong{font-size:1.5rem;color:#172E50}
+@media(max-width:680px){.ga-journey{grid-template-columns:repeat(2,minmax(0,1fr))}.ga-journey-stage:nth-child(odd){border-left:0}.ga-journey-stage:nth-child(n+3){border-top:1px solid #DCE4EF}}
 </style>""", unsafe_allow_html=True)
 
 
@@ -2474,16 +2493,15 @@ def funnel_pct(n,d):
 def render_journey(frame):
     if frame is None or frame.empty:return False
     values=funnel_values(frame)
-    icons=['groups','search','shopping_cart_checkout','check_circle']
-    cols=st.columns(len(values))
-    for i,(col,name,n) in enumerate(zip(cols,frame['단계'],values)):
-        with col:
-            with st.container(border=True):
-                st.markdown(f':material/{icons[-1] if i==len(values)-1 else icons[i]}: **{name}**')
-                st.metric('순차 고객 수',human_number(n)+'명' if n is not None else '—')
-                st.caption('방문 대비 '+funnel_pct(n,values[0]))
-                if i:st.caption('직전 단계 전환 '+funnel_pct(n,values[i-1]))
-    st.caption('최종 구매 전환율: '+funnel_pct(values[-1],values[0])+' · 기간 내 순차 사용자 기준')
+    paths=['<circle cx="12" cy="7" r="3"/><path d="M5 21v-3a7 7 0 0 1 14 0v3"/>','<circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/>','<path d="M2 3h3l3 12h11l3-9H6"/><circle cx="9" cy="20" r="1"/><circle cx="18" cy="20" r="1"/>','<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>']
+    def pct(n,d):
+        return '—' if n is None or d is None or d<=0 or not 0<=n<=d else f'{100*n/d:.2f}%'
+    parts=[]
+    for i,(name,n) in enumerate(zip(frame['단계'],values)):
+        icon=paths[-1] if i==len(values)-1 else paths[min(i,2)]
+        previous='최초 진입' if i==0 else '→ 직전 단계 전환 '+pct(n,values[i-1])
+        parts.append(f'<div class="ga-journey-stage"><div class="ga-journey-icon"><svg viewBox="0 0 24 24" aria-hidden="true">{icon}</svg></div><div class="ga-journey-name">{html.escape(str(name))}</div><div class="ga-journey-value">{human_number(n)}{"명" if n is not None else ""}</div><div class="ga-journey-meta">방문 대비 {pct(n,values[0])}<br>{previous}</div></div>')
+    st.markdown(f'<div class="ga-journey" style="--steps:{len(values)}">'+''.join(parts)+'</div>'+f'<div class="ga-journey-total"><span>최종 구매 전환율 · 기간 내 순차 사용자 기준</span><strong>{pct(values[-1],values[0])}</strong></div>',unsafe_allow_html=True)
     return True
 
 
