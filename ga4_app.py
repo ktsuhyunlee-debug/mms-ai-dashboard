@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""쇼핑라운지 GA 탐색 보고서 v11.3 · 네이비 인사이트 UI · C+E 퍼널 · 구매 이벤트 자동 점검 · 7개 메뉴 유지.
+"""쇼핑라운지 GA 탐색 보고서 v11.4 · 네이비 인사이트 UI · C+B 퍼널 · 구매 이벤트 자동 점검 · 7개 메뉴 유지.
 
 Streamlit Secrets:
 [service_account] json = '''서비스 계정 JSON 전체 내용'''
@@ -2491,22 +2491,31 @@ def render_ordered_funnel_chart(frame):
     if frame is None or frame.empty:return False
     values=funnel_values(frame); names=frame['단계'].tolist()
     render_journey(frame)
-    st.markdown('#### 단계별 전환 및 이탈')
-    valid=[]
-    for i in range(1,len(values)):
-        prev,n=values[i-1],values[i]
-        label=f'{names[i-1]} → {names[i]}'
-        st.markdown('**'+label+'**')
-        if prev is None or n is None or prev<=0 or n>prev:
-            st.caption('전환·이탈률 확인 불가');continue
-        rate=100*n/prev; lost=prev-n
-        valid.append((100-rate,label))
-        fig=go.Figure()
-        for title,x,count,color,txt in [('전환',rate,n,'#294A7B','#FFFFFF'),('이탈',100-rate,lost,'#DCE6F4','#243B5B')]:
-            fig.add_bar(x=[x],y=[''],orientation='h',name=title,marker_color=color,text=[whole_percent(x) if x>=10 else ''],textposition='inside',textfont=dict(color=txt),customdata=[count],hovertemplate=title+' %{x:.1f}% · %{customdata:,.0f}명<extra></extra>')
-        fig.update_layout(barmode='stack',height=52,margin=dict(l=0,r=0,t=0,b=0),showlegend=False,xaxis=dict(range=[0,100],visible=False,fixedrange=True),yaxis=dict(visible=False,fixedrange=True),paper_bgcolor='rgba(0,0,0,0)',plot_bgcolor='rgba(0,0,0,0)')
-        st.plotly_chart(fig,use_container_width=True,config={'displayModeBar':False},key=f'ce_drop_{i}')
-        st.caption(f'전환 {n:,.0f}명 ({whole_percent(rate)})  ·  이탈 {lost:,.0f}명 ({whole_percent(100-rate)})')
+    st.markdown('#### 단계별 계단형 퍼널')
+    colors=['#172E50','#305687','#658CBE','#A2BBDE']
+    details=[]; valid=[]
+    for i,n in enumerate(values):
+        prev=values[i-1] if i else None
+        ok=i>0 and prev is not None and n is not None and prev>0 and 0<=n<=prev
+        rate=100*n/prev if ok else None
+        lost=prev-n if ok else None
+        if ok:valid.append((100-rate,f'{names[i-1]} → {names[i]}'))
+        details.append([human_number(n),funnel_pct(n,values[0]),funnel_pct(n,prev),human_number(lost),whole_percent(100-rate) if ok else '—'])
+    fig=go.Figure(go.Bar(x=list(range(len(names))),y=values,width=.68,
+        marker_color=[colors[min(i,len(colors)-1)] for i in range(len(names))],
+        text=[human_number(n)+'명' if n is not None else '' for n in values],textposition='outside',cliponaxis=False,
+        customdata=details,hovertemplate='고객 수 %{customdata[0]}명<br>방문 대비 %{customdata[1]}<br>직전 단계 전환율 %{customdata[2]}<br>이탈 고객 %{customdata[3]}명<br>이탈률 %{customdata[4]}<extra></extra>'))
+    for i in range(len(values)-1):
+        if values[i] is not None and values[i+1] is not None:
+            fig.add_shape(type='path',path=f'M {i+.34},{values[i]} H {i+.5} V {values[i+1]} H {i+.66}',line=dict(color='#91A6C2',width=1.5,dash='dot'))
+    for i,n in enumerate(values):
+        if n is None:fig.add_annotation(x=i,y=0,text='조회 불가',showarrow=False,yshift=12)
+    top=max([n for n in values if n is not None]+[1])
+    fig.update_layout(height=350,margin=dict(l=12,r=12,t=35,b=20),showlegend=False,
+        xaxis=dict(tickmode='array',tickvals=list(range(len(names))),ticktext=[f'{html.escape(str(name))}<br>{funnel_pct(n,values[0])}' for name,n in zip(names,values)],fixedrange=True),
+        yaxis=dict(range=[0,top*1.22],tickformat=',.0f',gridcolor='#E9EFF7',fixedrange=True),
+        paper_bgcolor='white',plot_bgcolor='white',font=dict(color='#294A7B'),hoverlabel=dict(bgcolor='#111D35',font_color='white'))
+    st.plotly_chart(fig,use_container_width=True,config={'displayModeBar':False},key='cb_step_funnel')
     if valid:
         rate,label=max(valid)
         st.info(f'조회 가능한 구간 중 최대 이탈률: {label} · {whole_percent(rate)}')
@@ -2530,7 +2539,7 @@ def conversion_page(cfg,token,start,end,fields,meta):
         st.info('순차 퍼널 그래프를 표시할 수 없습니다. '+str(reason or '수집 정보 확인이 필요합니다.'))
     else:
         render_ordered_funnel_chart(sequential)
-        st.caption('네이비는 전환, 연한 블루는 이탈입니다. 각 막대는 직전 단계 고객 수를 100%로 표시합니다. 장바구니 화면 조회는 실제 담기와 다릅니다.')
+        st.caption('막대 높이는 실제 순차 고객 수이며, 하단 비율은 최초 방문 대비입니다. 마우스를 올리면 직전 단계 전환율과 이탈률을 확인할 수 있습니다. 장바구니 화면 조회는 실제 담기와 다릅니다.')
         print_compact_table('순차 퍼널 전체 단계 집계',sequential,10)
     st.markdown('#### 단계별 이벤트 참여 고객 · 참고')
     stage=stage_event_counts(cfg,token,start,end,meta)
