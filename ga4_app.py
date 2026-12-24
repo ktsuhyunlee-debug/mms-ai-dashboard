@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""쇼핑라운지 GA 탐색 보고서 v11.9 · 네이비 인사이트 UI · C+B 퍼널 · 구매 이벤트 자동 점검 · 7개 메뉴 유지.
+"""쇼핑라운지 GA 탐색 보고서 v11.10 · 네이비 인사이트 UI · C+B 퍼널 · 구매 이벤트 자동 점검 · 7개 메뉴 유지.
 
 Streamlit Secrets:
 [service_account] json = '''서비스 계정 JSON 전체 내용'''
@@ -55,7 +55,7 @@ NAV_CARDS = [
 BLUE, TEAL, ORANGE, LIGHT = "#294A7B", "#A8C2E8", "#D1A063", "#E9EFF7"
 
 st.markdown("""<style>
-/* Shopping Lounge GA4 · Navy Insight (flat minimal redesign, v11.9) */
+/* Shopping Lounge GA4 · Navy Insight (flat minimal redesign, v11.10) */
 :root{
  --forest:#121923;--forest2:#08172F;--green:#294A7B;--green2:#063F9A;
  --mint:#A6C2E8;--mint-soft:#E8EFF8;--line:#E3E6E9;--ink:#171F2C;
@@ -114,7 +114,7 @@ section[data-testid="stSidebar"] [class*="st-key-ga_nav_"] .stButton button{
  color:#D8DFE9!important;background:transparent!important;border:0!important;
  box-shadow:none!important;width:100%;min-height:43px;height:auto!important;max-height:none!important;
  padding:8px 8px!important;justify-content:flex-start;text-align:left;
- white-space:normal!important;font-size:.85rem;font-weight:710;letter-spacing:-.018em;line-height:1.35
+ white-space:normal!important;font-size:.98rem;font-weight:710;letter-spacing:-.018em;line-height:1.35
 }
 section[data-testid="stSidebar"] [class*="st-key-ga_nav_"] .stButton button [data-testid="stMarkdownContainer"]{
  min-width:0;max-width:100%;white-space:normal!important;overflow-wrap:break-word;word-break:keep-all
@@ -296,6 +296,14 @@ hr{border-color:#E8EBEF!important;margin:1.35rem 0}
 .ga-journey-total{display:flex;justify-content:space-between;align-items:center;border-top:1px solid #DCE4EF;padding:10px 4px;color:#294A7B;font-weight:750}
 .ga-journey-total strong{font-size:1.5rem;color:#172E50}
 @media(max-width:680px){.ga-journey{grid-template-columns:repeat(2,minmax(0,1fr))}.ga-journey-stage:nth-child(odd){border-left:0}.ga-journey-stage:nth-child(n+3){border-top:1px solid #DCE4EF}}
+
+/* Sidebar controls: support both button and wrapper test IDs. */
+[data-testid="stSidebarCollapseButton"], [data-testid="stSidebarCollapseButton"] *, section[data-testid="stSidebar"] [data-testid="stSidebarHeader"] button, section[data-testid="stSidebar"] [data-testid="stSidebarHeader"] button * {color:#FFFFFF!important;opacity:1!important}
+[data-testid="stSidebarCollapseButton"] svg, section[data-testid="stSidebar"] [data-testid="stSidebarHeader"] button svg {fill:currentColor!important;}
+[data-testid="stSidebarCollapsedControl"], [data-testid="stSidebarCollapsedControl"] *, [data-testid="collapsedControl"], [data-testid="collapsedControl"] * {color:#294A7B!important;opacity:1!important}
+section[data-testid="stSidebar"] [class*="st-key-ga_nav_"] .stButton button p {font-size:.98rem!important;line-height:1.4!important}
+section[data-testid="stSidebar"] [class*="st-key-ga_nav_"] .stButton button [data-testid="stIconMaterial"] {font-size:1.2rem!important}
+
 </style>""", unsafe_allow_html=True)
 
 
