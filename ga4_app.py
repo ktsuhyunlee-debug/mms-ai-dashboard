@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""쇼핑라운지 GA 탐색 보고서 v10.6 · GA4 순차 퍼널 시각화 · 기존 7개 메뉴 유지.
+"""쇼핑라운지 GA 탐색 보고서 v10.7 · 구매 이벤트 자동 점검 · 7개 메뉴 유지.
 
 Streamlit Secrets:
 [service_account] json = '''서비스 계정 JSON 전체 내용'''
@@ -39,7 +39,7 @@ LOUNGE_TITLE = "KT멤버십>쇼핑라운지"
 GROSS_REVENUE = "grossPurchaseRevenue"
 PURCHASE_TITLE = "KT멤버십>쇼핑라운지>주문>주문완료"
 MENUS = ["01 · 종합 현황", "02 · 종합 현황(표)", "03 · 고객 분석", "04 · 유입·클릭 분석", "05 · 상품·검색 분석", "06 · 기획전·화면 분석", "07 · 구매 전환 분석"]
-NAV_HELP = ["핵심 KPI · 고객 구성 · 인기 콘텐츠", "전체·일평균·날짜별 성과를 한눈에", "성별·연령·OS·등급·재방문·재구매", "유입 채널 · 전체 클릭 · 캠페인", "상품 상세 · 검색어 · 브랜드/카테고리", "기획전 TOP · 화면 조회 순위", "방문 → 상품 상세 → 주문 → 구매"]
+NAV_HELP = ["핵심 KPI · 고객 구성 · 인기 콘텐츠", "전체·일평균·날짜별 성과를 한눈에", "성별·연령·OS·등급·재방문·재구매", "유입 채널 · 전체 클릭 · 캠페인", "상품 상세 · 검색어 · 브랜드/카테고리", "기획전 TOP · 화면 조회 순위", "방문 → 상품 상세 → 장바구니/주문 → 구매"]
 # Navigation metadata is deliberately separate from analytics logic.
 # Icon tokens use Streamlit's built-in Material icons; no extra package needed.
 NAV_CARDS = [
@@ -49,7 +49,7 @@ NAV_CARDS = [
     ("유입·클릭 분석", "유입 채널 · 영역별 클릭 · 캠페인", ":material/ads_click:", "traffic"),
     ("상품·검색 분석", "개별 상품 · 검색어 · 카테고리", ":material/search:", "products"),
     ("기획전·화면 분석", "기획전 인기 · 화면 조회 순위", ":material/view_carousel:", "promotions"),
-    ("구매 전환 분석", "방문 → 상세 조회 → 주문 → 구매", ":material/shopping_cart_checkout:", "conversion"),
+    ("구매 전환 분석", "방문 → 상세 조회 → 장바구니/주문 → 구매", ":material/shopping_cart_checkout:", "conversion"),
 ]
 
 BLUE, TEAL, ORANGE, LIGHT = "#4765D2", "#169C99", "#F6A34F", "#ECF1FB"
@@ -1798,9 +1798,13 @@ def promotions_page(cfg,token,start,end,fields,meta):
 def stage_event_counts(cfg,token,start,end,meta):
     # These numbers are NOT a funnel. Do not derive drop-off from them.
     options=[('① 쇼핑라운지 방문',VISIT_FILTER),
-             ('② 상품 상세 조회',f_and(VISIT_FILTER,f_contains('unifiedScreenName','>상품상세>'))),
-             ('③ 주문 진행',f_and(f_eq('eventName','begin_checkout'),shop_filter())),
-             ('④ 구매 완료',order_filter())]
+             ('② 상품 상세 조회',f_and(VISIT_FILTER,f_contains('unifiedScreenName','>상품상세>')))]
+    cart=detect_cart_step(cfg,token,start,end,meta)
+    progress=cart or detect_checkout_step(cfg,token,start,end,meta)
+    if progress:
+        options.append(('③ '+progress['name'], f_and(f_eq('eventName',progress['event']),
+                        f_contains('unifiedScreenName',progress['value']))))
+    options.append(('④ 구매 완료' if progress else '③ 구매 완료',order_filter()))
     grouped=batch_reports(cfg,token,[report_payload(start,end,[],['activeUsers'],filt)
                                       for _,filt in options])
     rows=[]
@@ -1834,83 +1838,135 @@ def stage_by_dimension(cfg,token,start,end,meta,fields,dim):
     return pd.concat(results,ignore_index=True) if results else None
 
 
-def ordered_funnel_report(cfg,token,start,end,page1_field):
-    """A CLOSED user-level GA4 ordered funnel; NOT an in-session funnel.
+def detect_cart_step(cfg,token,start,end,meta):
+    """Detect a verifiable cart step instead of silently substituting checkout.
 
-    Step order is tested by GA4 runFunnelReport. The request never substitutes
-    independent event counts for sequential customers or pretends to scope to
-    a single shopping-lounge visit. Missing steps remain unknown, not 0.
+    The property may not collect `add_to_cart`. Prefer a lounge-tagged
+    add_to_cart event, otherwise a lounge cart *screen view*, which is labelled
+    differently. A cart screen view does not prove an item was added to cart.
     """
-    def both(event_name, field_name, match_type, value):
-        return {'andGroup':{'expressions':[
-            {'funnelEventFilter':{'eventName':event_name}},
-            {'funnelFieldFilter':{'fieldName':field_name,
-                'stringFilter':{'matchType':match_type,'value':value}}}
-        ]}}
-
-    first=(both('screen_view',page1_field,'EXACT',LOUNGE_TITLE)
-           if page1_field else
-           both('screen_view','unifiedScreenName','CONTAINS',LOUNGE_TITLE))
-    # These four events are already the app's confirmed analysis targets.
-    # A cart stage is intentionally excluded: add_to_cart has not been verified.
-    steps=[
-        ('방문',first),
-        ('상품 상세',both('screen_view','unifiedScreenName','CONTAINS','>상품상세>')),
-        ('주문 진행',both('begin_checkout','unifiedScreenName','CONTAINS',LOUNGE_TITLE)),
-        ('구매 완료',both('purchase','unifiedScreenName','CONTAINS',PURCHASE_TITLE)),
+    candidates=[
+        ('장바구니 담기', f_and(f_eq('eventName','add_to_cart'),shop_filter()),
+         {'name':'장바구니 담기','event':'add_to_cart','field':'unifiedScreenName','value':LOUNGE_TITLE}),
+        ('장바구니 화면 조회', f_and(VISIT_FILTER,f_contains('unifiedScreenName','장바구니')),
+         {'name':'장바구니 화면 조회','event':'screen_view','field':'unifiedScreenName','value':'장바구니'}),
     ]
-    payload={'dateRanges':[{'startDate':str(start),'endDate':str(end)}],
-             'funnel':{'isOpenFunnel':False,'steps':[
-                 {'name':name,'filterExpression':filter_} for name,filter_ in steps
-             ]}, 'limit':'20'}
-    try:
-        response=api(cfg,token,':runFunnelReport',payload,alpha=True)
-    except (GAError,TypeError,ValueError,KeyError) as exc:
-        return None, 'GA4 순차 퍼널 조회 실패 · '+str(exc)[:150]
+    for label,filter_,details in candidates:
+        if not field_is_available(meta,'eventCount'):
+            break
+        observed,_=safe_query(cfg,token,start,end,[],['eventCount'],filter_,show_error=False)
+        if observed is not None and (one(observed,'eventCount') or 0)>0:
+            return details
+    return None
 
-    table=response.get('funnelTable') or {}
-    dims=[z.get('name') for z in table.get('dimensionHeaders',[])]
-    metrics=[z.get('name') for z in table.get('metricHeaders',[])]
+
+def detect_checkout_step(cfg,token,start,end,meta):
+    """Fallback only to an OBSERVED checkout behavior, or no middle step."""
+    if not field_is_available(meta,'eventCount'):
+        return None
+    possibilities=[
+        ('주문 진행', 'begin_checkout', LOUNGE_TITLE,
+         f_and(f_eq('eventName','begin_checkout'),shop_filter())),
+        ('주문서 입력 화면 조회', 'screen_view', '>주문>주문서입력',
+         f_and(VISIT_FILTER,f_contains('unifiedScreenName','>주문>주문서입력'))),
+    ]
+    for label,event,keyword,filter_ in possibilities:
+        observed,_=safe_query(cfg,token,start,end,[],['eventCount'],filter_,show_error=False)
+        if observed is not None and (one(observed,'eventCount') or 0)>0:
+            return {'name':label,'event':event,'field':'unifiedScreenName','value':keyword}
+    return None
+
+
+def _funnel_step_filter(event_name,field_name,value,match_type='CONTAINS'):
+    return {'andGroup':{'expressions':[
+        {'funnelEventFilter':{'eventName':event_name}},
+        {'funnelFieldFilter':{'fieldName':field_name,
+          'stringFilter':{'matchType':match_type,'value':value}}}
+    ]}}
+
+
+def _parse_ordered_funnel_response(response,step_names):
+    """Extract actual, non-duplicated funnel user counts; never infer zero rows."""
+    result=response.get('funnelTable') or {}
+    dims=[x.get('name') for x in result.get('dimensionHeaders',[])]
+    metrics=[x.get('name') for x in result.get('metricHeaders',[])]
     if 'funnelStepName' not in dims or 'activeUsers' not in metrics:
         return None,'GA4 순차 퍼널의 필수 응답 열을 확인하지 못했습니다.'
-    dim_index=dims.index('funnelStepName'); metric_index=metrics.index('activeUsers')
+    di=dims.index('funnelStepName');mi=metrics.index('activeUsers')
     counts={}
-    for row in table.get('rows',[]):
-        dvals=row.get('dimensionValues',[])
-        mvals=row.get('metricValues',[])
-        if len(dvals)<=dim_index or len(mvals)<=metric_index:continue
-        tag=str(dvals[dim_index].get('value',''))
-        matched=re.match(r'^\s*(\d+)\.',tag)
-        if not matched:continue
-        index=int(matched.group(1))
-        if not 1<=index<=4:continue
-        try:num=float(mvals[metric_index].get('value',''))
+    for row in result.get('rows',[]):
+        dv=row.get('dimensionValues',[]);mv=row.get('metricValues',[])
+        if len(dv)<=di or len(mv)<=mi:continue
+        title=str(dv[di].get('value',''))
+        matched=re.match(r'^\s*(\d+)\.',title)
+        if matched:
+            position=int(matched.group(1))
+        else:
+            # Google documents one-based funnel step names. Allow name-only
+            # response labels for compatibility, with no guessed row order.
+            position=next((i for i,name in enumerate(step_names,1) if name==title),None)
+        if position is None or not 1<=position<=len(step_names):continue
+        try:count=float(mv[mi].get('value',''))
         except (ValueError,TypeError):continue
-        if num<0:continue
-        # Breakdown row duplication is not expected (no breakdown requested).
-        # The dashboard may be shared with a broader audience; protect very
-        # small groups in charts, hover values, tables, and downloads.
-        counts[index]=None if 0<num<10 else num
+        if count<0:continue
+        counts[position]=None if 0<count<10 else count
     if not counts.get(1):
         return None,'방문 단계 결과가 없거나 비공개 기준(10명 미만)에 해당합니다.'
-    output=[]
-    for index,(name,_) in enumerate(steps,1):
-        count=counts.get(index)
-        prior=counts.get(index-1) if index>1 else None
-        if index==1:
-            conversion,abandonment=100.0,None
-            left=None
-        elif count is not None and prior is not None and prior>0:
-            conversion=100*count/prior
-            left=max(0.0,prior-count)
-            abandonment=100*left/prior
+    data=[]
+    for position,name in enumerate(step_names,1):
+        current=counts.get(position)
+        previous=counts.get(position-1) if position>1 else None
+        if position==1:
+            conv,drop,abandoned=100.0,None,None
+        elif current is not None and previous is not None and previous>0:
+            conv=100*current/previous
+            abandoned=max(0,previous-current)
+            drop=100*abandoned/previous
         else:
-            conversion=abandonment=left=None
-        output.append({'단계':name,'순차 진입 고객 수':count,
-                       '직전 단계 전환율 (%)':conversion,
-                       '직전 단계 미진행 고객 수':left,
-                       '직전 단계 이탈률 (%)':abandonment})
-    return pd.DataFrame(output),None
+            conv,drop,abandoned=None,None,None
+        data.append({'단계':name,'순차 진입 고객 수':current,
+                     '직전 단계 전환율 (%)':conv,'직전 단계 미진행 고객 수':abandoned,
+                     '직전 단계 이탈률 (%)':drop})
+    return pd.DataFrame(data),None
+
+
+def ordered_funnel_report(cfg,token,start,end,page1_field,meta=None):
+    """Ordered GA4 user funnel; NOT guaranteed to be within the same session.
+
+    Automatically include the cart step only when the property provides a
+    lounge-scoped cart event or screen view in the selected period. If absent,
+    retain the old checkout funnel with an accurate step label.
+    """
+    cart=detect_cart_step(cfg,token,start,end,meta) if meta else None
+    first=( _funnel_step_filter('screen_view',page1_field,LOUNGE_TITLE,'EXACT')
+            if page1_field else _funnel_step_filter('screen_view','unifiedScreenName',LOUNGE_TITLE))
+    steps=[('방문',first),
+           ('상품 상세',_funnel_step_filter('screen_view','unifiedScreenName','>상품상세>'))]
+    checkout=detect_checkout_step(cfg,token,start,end,meta) if meta and not cart else None
+    progress=cart or checkout
+    if progress:
+        steps.append((progress['name'],_funnel_step_filter(progress['event'],progress['field'],progress['value'])))
+    steps.append(('구매 완료',_funnel_step_filter('purchase','unifiedScreenName',PURCHASE_TITLE)))
+
+    def send(configured_steps):
+        payload={'dateRanges':[{'startDate':str(start),'endDate':str(end)}],
+                 'funnel':{'isOpenFunnel':False,'steps':[
+                      {'name':name,'filterExpression':filt} for name,filt in configured_steps]},
+                 'limit':'20'}
+        return api(cfg,token,':runFunnelReport',payload,alpha=True)
+
+    try:
+        response=send(steps)
+        result,error=_parse_ordered_funnel_response(response,[x[0] for x in steps])
+        # Some installations register page depth but don't populate it on
+        # screen_view. Retry once with the built-in screen name when necessary.
+        if result is None and page1_field:
+            steps[0]=('방문',_funnel_step_filter('screen_view','unifiedScreenName',LOUNGE_TITLE))
+            response=send(steps)
+            result,error=_parse_ordered_funnel_response(response,[x[0] for x in steps])
+    except (GAError,TypeError,ValueError,KeyError) as exc:
+        return None,'GA4 순차 퍼널 조회 실패 · '+str(exc)[:150],cart
+    return result,error,cart
 
 
 def render_ordered_funnel_chart(frame):
@@ -1984,20 +2040,24 @@ def render_ordered_funnel_chart(frame):
 
 def conversion_page(cfg,token,start,end,fields,meta):
     st.subheader('구매 전환 분석')
-    st.caption('확정 기준: **동일한 쇼핑라운지 방문 구간 내** 방문 → 상품 상세 조회 → 주문 진행 → 구매 완료의 순차 이동.')
+    st.caption('분석 목표: 방문 → 상품 상세 → 장바구니/주문 진행 → 구매 완료. GA4는 사용자 단위 순서만 확인되며 동일 방문(세션) 기준은 별도 검증이 필요합니다.')
     st.warning('동일 쇼핑라운지 방문 구간(세션) 내 퍼널은 아직 검증되지 않았습니다. '
                '아래 그래프는 **GA4에서 순서대로 행동한 고객 기준의 참고 퍼널**이며, '
                '한 고객이 서로 다른 방문에서 다음 단계를 완료했을 수도 있습니다.')
     st.markdown('#### 단계별 전환·이탈 현황')
-    st.caption('전체 조회 기간 기준 · 방문 → 상품 상세 → 주문 진행 → 구매 완료 · GA4 순차 퍼널')
-    sequential,reason=ordered_funnel_report(cfg,token,start,end,fields.get('page1'))
+    st.caption('전체 조회 기간 기준 · 구매 흐름 단계는 수집 여부를 자동 확인하여 선택합니다.')
+    sequential,reason,cart=ordered_funnel_report(cfg,token,start,end,fields.get('page1'),meta)
+    if cart:
+        st.success(f'장바구니 단계 확인: {cart["name"]} · GA4 데이터 수집 확인. 화면 조회는 실제 장바구니 담기와 다릅니다.')
+    else:
+        st.info('장바구니 이벤트/화면이 조회 기간에 확인되지 않았습니다. 대신 확인된 주문 진행/주문서 입력 화면을 사용하고, 둘 다 없으면 중간 단계를 생략합니다. 장바구니 전환율을 임의로 계산하지 않습니다.')
     if sequential is None:
         st.info('순차 퍼널 그래프를 표시할 수 없습니다. '+str(reason or '수집 정보 확인이 필요합니다.'))
     else:
         render_ordered_funnel_chart(sequential)
         st.caption('파란색은 이전 단계에서 다음 단계로 진행한 고객, 진한 남색은 진행하지 않은 고객입니다. '
                    '각 막대의 전체 높이는 **이전 단계 고객 수**를 기준으로 합니다. '
-                   '장바구니 단계는 이벤트 수집 여부가 확인되지 않아 제외했습니다.')
+                   '장바구니 화면 조회가 선택된 경우 이는 실제 담기 이벤트와 다른 행동입니다.')
         print_compact_table('순차 퍼널 전체 단계 집계',sequential,10)
     st.markdown('#### 단계별 이벤트 참여 고객 · 참고')
     stage=stage_event_counts(cfg,token,start,end,meta)
@@ -2033,7 +2093,8 @@ def conversion_page(cfg,token,start,end,fields,meta):
 OVERVIEW_TABLE_COLUMNS = [
     '기간', '방문 고객 수', 'KT멤버십 신규 가입자 수',
     '쇼핑라운지 최초 이용 고객 수', '쇼핑라운지 첫 구매 고객 수',
-    '쇼핑라운지 재구매 고객 수', '세션 수', '세션당 평균 화면 조회수',
+    '쇼핑라운지 재구매 고객 수', 'GA4 첫 구매자 수 (주문완료 화면·참고)',
+    '세션 수', '세션당 평균 화면 조회수',
     '평균 세션 시간', '이탈률 (%)', '구매 고객 수', '구매 건수',
     '구매 전환율 (%)', '주문금액 (원)'
 ]
@@ -2163,7 +2224,12 @@ def _ga_frame_or_none(cfg,token,start,end,dimensions,metrics,filter_):
 
 
 def _table_source_reports(cfg,token,start,end,meta):
-    """Fetch four mandatory + two optional reports; reuse shared 10-min GA4 cache."""
+    """Fetch four mandatory + up to four optional reports; reuse GA4 10-min cache.
+
+    firstTimePurchasers is a GA4 PROPERTY-level first-purchase measure scoped
+    to events on the lounge order-complete screen; it is not proof of a
+    customer's first-ever SHOPPING-LOUNGE order.
+    """
     visit=['activeUsers','newUsers','sessions','screenPageViews']
     sale=['totalPurchasers','transactions',GROSS_REVENUE]
     dates=['date']
@@ -2185,7 +2251,18 @@ def _table_source_reports(cfg,token,start,end,meta):
         if more is None:
             more=[_ga_frame_or_none(cfg,token,start,end,dd,mm,ff) for dd,mm,ff in ext]
     else:more=[None,None]
-    return frames+more
+    if field_is_available(meta,'firstTimePurchasers'):
+        reference_specs=[([],['firstTimePurchasers'],purchases),
+                         (dates,['firstTimePurchasers'],purchases)]
+        reference_requests=[report_payload(start,end,dd,mm,ff,limit=1000)
+                            for dd,mm,ff in reference_specs]
+        first_buyers=batch_reports(cfg,token,reference_requests)
+        if first_buyers is None:
+            first_buyers=[_ga_frame_or_none(cfg,token,start,end,dd,mm,ff)
+                          for dd,mm,ff in reference_specs]
+    else:
+        first_buyers=[None,None]
+    return frames+more+first_buyers
 
 
 def _table_num(frame_, field, default=None):
@@ -2217,14 +2294,16 @@ def _table_day_key(v):
 def build_overview_table(start,end,frames,overall_converted=None,
                          signup_frames=(None,None),daily_conversion=None):
     """Assemble aggregate date report without inventing lifetime cohorts."""
-    visit_all, visit_days, sale_all, sale_days, session_all, session_days=frames
+    visit_all,visit_days,sale_all,sale_days,session_all,session_days=frames[:6]
+    first_buyer_all,first_buyer_days=(frames[6:8] if len(frames)>=8 else (None,None))
     signup_all,signup_days=signup_frames
     calendar=pd.DataFrame({'기간':pd.date_range(start,end,freq='D').strftime('%Y-%m-%d')})
     current=calendar.copy()
     groups=[(visit_days,['activeUsers','sessions','screenPageViews']),
             (sale_days,['totalPurchasers','transactions',GROSS_REVENUE]),
             (session_days,['averageSessionDuration','bounceRate']),
-            (signup_days,['totalUsers'])]
+            (signup_days,['totalUsers']),
+            (first_buyer_days,['firstTimePurchasers'])]
     for source,keys in groups:
         if source is None:
             for key in keys:current[key]=float('nan')
@@ -2262,6 +2341,8 @@ def build_overview_table(start,end,frames,overall_converted=None,
         bounce=raw('bounceRate',se_source)
         signup=_table_num(signup_all,'totalUsers') if totals else (
             float(day['totalUsers']) if 'totalUsers' in day and pd.notna(day['totalUsers']) else None)
+        first_buyer=_table_num(first_buyer_all,'firstTimePurchasers') if totals else (
+            float(day['firstTimePurchasers']) if 'firstTimePurchasers' in day and pd.notna(day['firstTimePurchasers']) else None)
         conversion=overall_converted if totals else (daily_conversion or {}).get(str(day['기간']))
         return {
             '기간':'전체' if totals else str(day['기간']),
@@ -2273,6 +2354,7 @@ def build_overview_table(start,end,frames,overall_converted=None,
             '쇼핑라운지 최초 이용 고객 수':None,
             '쇼핑라운지 첫 구매 고객 수':None,
             '쇼핑라운지 재구매 고객 수':None,
+            'GA4 첫 구매자 수 (주문완료 화면·참고)':first_buyer,
             '세션 수':sessions,
             '세션당 평균 화면 조회수':_table_div(screens,sessions),
             '평균 세션 시간':_table_duration(duration),
@@ -2354,6 +2436,9 @@ def overview_table_page(cfg,token,start,end,fields,meta):
     if signup_total is not None:
         st.warning('`sign_up` 값은 현재 KT멤버십 GA4 속성 전체 기준 **잠정 집계**입니다. '
                    '운영지원팀이 해당 이벤트가 KT멤버십 신규 가입 완료를 의미한다고 확인한 후 확정 지표로 사용해 주세요.')
+    st.caption('**GA4 첫 구매자(참고):** GA4 속성 기준 최초 구매가 쇼핑라운지 주문완료 화면에서 관측된 사용자입니다. '
+               '**쇼핑라운지 생애 첫 구매 고객**이라고 단정할 수 없으므로 별도 열에 표시합니다. '
+               '수집이 확인되지 않거나 API가 호환되지 않으면 `—`로 표시합니다.')
     st.caption('**최초 이용·첫 구매·재구매:** 이 세 지표는 고객별 과거 쇼핑라운지 이력과 '
                '구매 기록을 연결해야 합니다. 현재 GA4 집계 API로는 정확히 계산할 수 없어 `—`로 표시합니다. '
                '원본 이벤트/회원 식별 이력(BigQuery 등) 연결 후 활성화할 수 있습니다.')
@@ -2488,7 +2573,7 @@ def main():
     with st.sidebar.expander('관리자용 · GA4 필드 진단',expanded=False):
         st.dataframe(pd.DataFrame([{'필드':k,'API 이름':v or '미등록/미확인'} for k,v in fields.items()]),
                      hide_index=True,use_container_width=True)
-    st.caption('v10.6 · 읽기 전용 GA4 Data API · 조회 데이터 10분 캐시 · 확인되지 않은 이벤트 연결/전환율은 계산하지 않습니다. '
+    st.caption('v10.7 · 읽기 전용 GA4 Data API · 조회 데이터 10분 캐시 · 확인되지 않은 이벤트 연결/전환율은 계산하지 않습니다. '
                '전체 데이터 표는 **집계 상세 데이터**이며 원본 고객 로그가 아닙니다.')
 
 
