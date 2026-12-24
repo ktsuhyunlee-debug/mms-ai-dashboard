@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""쇼핑라운지 GA 탐색 보고서 v11.8 · 네이비 인사이트 UI · C+B 퍼널 · 구매 이벤트 자동 점검 · 7개 메뉴 유지.
+"""쇼핑라운지 GA 탐색 보고서 v11.9 · 네이비 인사이트 UI · C+B 퍼널 · 구매 이벤트 자동 점검 · 7개 메뉴 유지.
 
 Streamlit Secrets:
 [service_account] json = '''서비스 계정 JSON 전체 내용'''
@@ -55,7 +55,7 @@ NAV_CARDS = [
 BLUE, TEAL, ORANGE, LIGHT = "#294A7B", "#A8C2E8", "#D1A063", "#E9EFF7"
 
 st.markdown("""<style>
-/* Shopping Lounge GA4 · Navy Insight (flat minimal redesign, v11.8) */
+/* Shopping Lounge GA4 · Navy Insight (flat minimal redesign, v11.9) */
 :root{
  --forest:#121923;--forest2:#08172F;--green:#294A7B;--green2:#063F9A;
  --mint:#A6C2E8;--mint-soft:#E8EFF8;--line:#E3E6E9;--ink:#171F2C;
@@ -1795,14 +1795,14 @@ def _ga_donut(kind,rows,source):
     denom=sum(values)
     if denom<=0:st.info('공개 가능한 고객 수가 없습니다.');return
     colors=['#294A7B','#A8C2E8']
-    chart,legend=st.columns([1.03,1.05],gap='small',vertical_alignment='center')
+    chart,legend=st.columns([1.03,1.05],gap='small',vertical_alignment='top')
     with chart:
         fig=go.Figure(go.Pie(labels=names,values=values,hole=.65,sort=False,textinfo='none',
             marker=dict(colors=colors[:len(names)],line=dict(color='#FFF',width=2)),
             hovertemplate='%{label}<br>%{value:,.0f}명 (%{percent})<extra></extra>'))
         fig.update_layout(height=192,margin=dict(l=0,r=0,t=0,b=0),showlegend=False,
             paper_bgcolor='rgba(0,0,0,0)',plot_bgcolor='rgba(0,0,0,0)',
-            annotations=[dict(text='쇼핑라운지<br>고객 비중',x=.5,y=.5,showarrow=False,
+            annotations=[dict(text=('쇼핑라운지<br>기기별 고객 비중' if kind=='os' else '쇼핑라운지<br>성별 고객 비중'),x=.5,y=.5,showarrow=False,
                               font=dict(color='#465772',size=10))])
         st.plotly_chart(fig,use_container_width=True,config={'displayModeBar':False})
     with legend:
@@ -1812,7 +1812,7 @@ def _ga_donut(kind,rows,source):
             items.append(f'<div class="ga-donut-label"><span><i class="ga-dot" style="background:{colors[i]}"></i>'
                          f'{html.escape(name)}</span><strong>{ratio:.0f}%</strong></div>'
                          f'<div class="ga-panel-section" style="margin-top:-5px">{values[i]:,.0f}명</div>')
-        st.markdown(''.join(items),unsafe_allow_html=True)
+        st.markdown('<div style="min-height:192px;display:flex;flex-direction:column;justify-content:center">'+''.join(items)+'</div>',unsafe_allow_html=True)
     st.caption(('Android+iOS 수치 합계 기준 · 다기기 중복 가능' if kind=='os' else
                 '미확인 성별 제외 · '+(source or '정보 출처 확인 필요')))
 
@@ -1907,13 +1907,13 @@ def _home_age(age):
         remainder=100-sum(values)
         if remainder>0.01:
             names.append('기타·미확인');values.append(remainder);colors.append('#E5E9EF')
-        chart,legend=st.columns([1.03,1.05],gap='small',vertical_alignment='center')
+        chart,legend=st.columns([1.03,1.05],gap='small',vertical_alignment='top')
         with chart:
             fig=go.Figure(go.Pie(labels=names,values=values,hole=.65,sort=False,textinfo='none',marker=dict(colors=colors,line=dict(color='#FFF',width=2)),hovertemplate='%{label}<br>%{value:.1f}%<extra></extra>'))
-            fig.update_layout(height=192,margin=dict(l=0,r=0,t=0,b=0),showlegend=False,paper_bgcolor='rgba(0,0,0,0)',annotations=[dict(text='연령별<br>고객 비중',x=.5,y=.5,showarrow=False,font=dict(color='#465772',size=10))])
+            fig.update_layout(height=192,margin=dict(l=0,r=0,t=0,b=0),showlegend=False,paper_bgcolor='rgba(0,0,0,0)',annotations=[dict(text='쇼핑라운지<br>연령별 고객 비중',x=.5,y=.5,showarrow=False,font=dict(color='#465772',size=10))])
             st.plotly_chart(fig,use_container_width=True,config={'displayModeBar':False})
         with legend:
-            st.markdown(''.join(f'<div class="ga-donut-label"><span><i class="ga-dot" style="background:{color}"></i>{html.escape(name)}</span><strong>{value:.1f}%</strong></div>' for name,value,color in zip(names,values,colors)),unsafe_allow_html=True)
+            st.markdown(''.join(f'<div class="ga-donut-label" style="margin:0;min-height:21px"><span><i class="ga-dot" style="background:{color}"></i>{html.escape(name+'대' if name.isdigit() else name)}</span><strong>{value:.1f}%</strong></div>' for name,value,color in zip(names,values,colors)),unsafe_allow_html=True)
         st.caption(str(source)+' · 기존 비중 분모 유지 · 미확인 및 비공개 집단은 합산');return
     st.caption('공개 가능한 연령 정보가 없습니다.')
 
@@ -2014,7 +2014,7 @@ def main_page(cfg,token,start,end,fields,meta):
     with c1:_ga_donut('os',os_rows,os_source)
     with c2:_ga_donut('gender',gender_rows,gender_source)
     with c3:
-        heading('연령별 비중')
+        st.markdown('<div class="ga-panel-heading">연령별 비중</div>',unsafe_allow_html=True)
         _home_age(age)
     st.divider()
     a,b=st.columns(2,gap='large')
