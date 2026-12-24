@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""쇼핑라운지 GA 탐색 보고서 v11.7 · 네이비 인사이트 UI · C+B 퍼널 · 구매 이벤트 자동 점검 · 7개 메뉴 유지.
+"""쇼핑라운지 GA 탐색 보고서 v11.8 · 네이비 인사이트 UI · C+B 퍼널 · 구매 이벤트 자동 점검 · 7개 메뉴 유지.
 
 Streamlit Secrets:
 [service_account] json = '''서비스 계정 JSON 전체 내용'''
@@ -28,7 +28,7 @@ from google.oauth2 import service_account
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from google.auth.exceptions import GoogleAuthError
 
-st.set_page_config(page_title="쇼핑라운지 GA 탐색 보고서", page_icon="📊", layout="wide", initial_sidebar_state="auto")
+st.set_page_config(page_title="쇼핑라운지 GA 탐색 보고서", page_icon="📊", layout="wide", initial_sidebar_state="expanded")
 
 API = "https://analyticsdata.googleapis.com/v1beta"
 ALPHA = "https://analyticsdata.googleapis.com/v1alpha"
@@ -55,7 +55,7 @@ NAV_CARDS = [
 BLUE, TEAL, ORANGE, LIGHT = "#294A7B", "#A8C2E8", "#D1A063", "#E9EFF7"
 
 st.markdown("""<style>
-/* Shopping Lounge GA4 · Navy Insight (flat minimal redesign, v11.7) */
+/* Shopping Lounge GA4 · Navy Insight (flat minimal redesign, v11.8) */
 :root{
  --forest:#121923;--forest2:#08172F;--green:#294A7B;--green2:#063F9A;
  --mint:#A6C2E8;--mint-soft:#E8EFF8;--line:#E3E6E9;--ink:#171F2C;
@@ -68,6 +68,9 @@ html,body,[data-testid="stAppViewContainer"]{
 .block-container{max-width:1630px!important;padding:3.05rem 2.1rem 3.3rem!important}
 header[data-testid="stHeader"]{background:rgba(251,251,252,.95)!important}
 #MainMenu,footer{visibility:hidden}
+[data-testid="stSidebarCollapseButton"], [data-testid="stSidebarCollapsedControl"], [data-testid="collapsedControl"]{visibility:visible!important;opacity:1!important;display:flex!important;pointer-events:auto!important}
+[data-testid="stSidebarCollapseButton"] button{color:#FFFFFF!important}
+[data-testid="stSidebarCollapsedControl"] button,[data-testid="collapsedControl"] button{color:#294A7B!important}
 /* Slate-navy vertical brand area, with a subtle curved footer like the reference. */
 section[data-testid="stSidebar"]{
  background:linear-gradient(156deg,#111D35 0%,#111D35 48%,#182C50 80%,#233F6B 100%)!important;
@@ -1881,11 +1884,11 @@ def _home_entry_clicks(cfg,token,start,end,meta,fields):
     page=fields.get('evt_page');label=fields.get('evt_label');area=fields.get('evt_area')
     if not page or not label:return None
     dims=list(dict.fromkeys([page,label]+([area] if area else [])))
-    filt=f_and(f_eq('eventName','click_event'),f_not(shop_filter()),f_not(f_contains(page,'쇼핑라운지')),f_contains(label,'쇼핑라운지'))
-    d=optional_report(cfg,token,start,end,meta,dims,['eventCount'],filt,limit=1000,sort='eventCount')
+    filt=f_and(f_eq('eventName','click_event'),f_not(shop_filter()),f_contains('unifiedScreenName','KT멤버십'),f_contains(label,'쇼핑라운지'))
+    d=optional_report(cfg,token,start,end,meta,list(dict.fromkeys(['unifiedScreenName']+dims)),['eventCount'],filt,limit=1000,sort='eventCount')
     if d is None or d.empty:return None
     d=d[~d[page].astype(str).map(empty_label)].copy()
-    d['진입 버튼 후보']=d[dims].apply(lambda r:' · '.join(str(v) for v in r if not empty_label(v)),axis=1)
+    d['진입 버튼 후보']=d[list(dict.fromkeys(['unifiedScreenName']+([area] if area else [])+[label]))].apply(lambda r:' · '.join(str(v) for v in r if not empty_label(v)),axis=1)
     return d.rename(columns={'eventCount':'클릭 수'})
 
 
@@ -1895,13 +1898,23 @@ def _home_age(age):
     for source in sorted(age['정보 출처'].dropna().unique(),key=lambda x:('회원' not in str(x),str(x))):
         d=age[age['정보 출처']==source].copy()
         d=d[~d['분류'].astype(str).map(lambda x:empty_label(x) or x.lower() in ('unknown','미확인','미설정'))]
-        d=d.dropna(subset=['방문 비중(%)'])
+        d=d.dropna(subset=['방문 비중(%)','방문 고객 수'])
+        d=d[d['방문 비중(%)']>0].sort_values('분류',key=lambda x:x.astype(str))
         if d.empty:continue
-        d=d.sort_values('분류',key=lambda x:x.astype(str))
-        fig=go.Figure(go.Bar(x=d['방문 비중(%)'],y=d['분류'].astype(str),orientation='h',marker_color='#294A7B',text=d['방문 비중(%)'].map(lambda x:f'{x:.1f}%'),textposition='auto',hovertemplate='%{y}<br>%{x:.2f}%<extra></extra>'))
-        fig.update_layout(height=210,margin=dict(l=0,r=8,t=0,b=0),xaxis=dict(range=[0,100],visible=False),yaxis=dict(autorange='reversed'),paper_bgcolor='rgba(0,0,0,0)',plot_bgcolor='rgba(0,0,0,0)')
-        st.plotly_chart(fig,use_container_width=True,config={'displayModeBar':False})
-        st.caption(str(source)+' · 미확인·비공개 집단은 그래프에서 제외, 기존 비중 분모 유지');return
+        names=d['분류'].astype(str).tolist(); values=d['방문 비중(%)'].astype(float).tolist()
+        colors=['#172E50','#294A7B','#466A9D','#658CBE','#8DAAD0','#B5CBE6','#D8E4F3']
+        colors=[colors[i%len(colors)] for i in range(len(names))]
+        remainder=100-sum(values)
+        if remainder>0.01:
+            names.append('기타·미확인');values.append(remainder);colors.append('#E5E9EF')
+        chart,legend=st.columns([1.03,1.05],gap='small',vertical_alignment='center')
+        with chart:
+            fig=go.Figure(go.Pie(labels=names,values=values,hole=.65,sort=False,textinfo='none',marker=dict(colors=colors,line=dict(color='#FFF',width=2)),hovertemplate='%{label}<br>%{value:.1f}%<extra></extra>'))
+            fig.update_layout(height=192,margin=dict(l=0,r=0,t=0,b=0),showlegend=False,paper_bgcolor='rgba(0,0,0,0)',annotations=[dict(text='연령별<br>고객 비중',x=.5,y=.5,showarrow=False,font=dict(color='#465772',size=10))])
+            st.plotly_chart(fig,use_container_width=True,config={'displayModeBar':False})
+        with legend:
+            st.markdown(''.join(f'<div class="ga-donut-label"><span><i class="ga-dot" style="background:{color}"></i>{html.escape(name)}</span><strong>{value:.1f}%</strong></div>' for name,value,color in zip(names,values,colors)),unsafe_allow_html=True)
+        st.caption(str(source)+' · 기존 비중 분모 유지 · 미확인 및 비공개 집단은 합산');return
     st.caption('공개 가능한 연령 정보가 없습니다.')
 
 
@@ -1981,7 +1994,7 @@ def main_page(cfg,token,start,end,fields,meta):
     top_rank=_ga_top_detail_products(screen,items)
     channel=optional_report(cfg,token,start,end,meta,['sessionDefaultChannelGroup'],['sessions'],VISIT_FILTER,limit=500,sort='sessions')
     entry=_home_entry_clicks(cfg,token,start,end,meta,fields)
-    clicks=click_data(cfg,token,start,end,meta,fields)
+    clicks=click_data(cfg,token,start,end,meta,fields,strict_screen=True)
     button_clicks=None
     if clicks is not None and not clicks.empty:
         button_clicks=clicks.copy()
@@ -1993,9 +2006,9 @@ def main_page(cfg,token,start,end,fields,meta):
     with a:
         _home_rank('유입 채널 TOP 5',_home_rows(channel,'sessionDefaultChannelGroup','sessions'), 'GA4 세션 채널 기준 · Organic Search / Direct 등 실제 기록', '회')
     with b:
-        _home_rank('KT멤버십 앱 진입 버튼 후보 TOP 5',_home_rows(entry,'진입 버튼 후보','클릭 수'),'쇼핑라운지 외부 화면의 쇼핑라운지 명시 클릭 라벨 기준 · 실제 진입 성공 및 직전 클릭 순서는 미검증','회')
+        _home_rank('KT멤버십 앱 진입 버튼 후보 TOP 5',_home_rows(entry,'진입 버튼 후보','클릭 수'),'KT멤버십 외부(쇼핑라운지 제외) 화면 이름 + 쇼핑라운지 명시 클릭 라벨 기준 · 실제 진입 성공 및 직전 클릭 순서는 미검증','회')
     with c:
-        _home_rank('쇼핑라운지 내부 인기 클릭 TOP 5',_home_rows(button_clicks,'버튼·콘텐츠','클릭 수'),'쇼핑라운지 내부 click_event · 영역 및 라벨 기준 · 중복 클릭 포함','회')
+        _home_rank('쇼핑라운지 내부 인기 클릭 TOP 5',_home_rows(button_clicks,'버튼·콘텐츠','클릭 수'),'쇼핑라운지 화면 이름으로 제한한 click_event · 영역 및 라벨 기준 · 중복 클릭 포함','회')
     st.divider()
     c1,c2,c3=st.columns(3,gap='medium')
     with c1:_ga_donut('os',os_rows,os_source)
@@ -2103,14 +2116,14 @@ def customers_page(cfg,token,start,end,fields,meta):
     full_data_tabs(results,start,end,'customers')
 
 
-def click_data(cfg,token,start,end,meta,fields):
+def click_data(cfg,token,start,end,meta,fields,strict_screen=False):
     """Only lounge-scoped, independently tagged click events, no Direct-only shortcut."""
     labels=[(k,fields.get(k)) for k in ('evt_page','evt_area','evt_label') if fields.get(k)]
     dims=[v for k,v in labels]
     if not dims or not field_is_available(meta,'eventCount'):
         return None
     scope=[shop_filter()]
-    if fields.get('evt_page'):
+    if fields.get('evt_page') and not strict_screen:
         scope.append(f_contains(fields['evt_page'],'쇼핑라운지'))
     filt={'orGroup':{'expressions':scope}} if len(scope)>1 else scope[0]
     filt=f_and(f_eq('eventName','click_event'),filt)
