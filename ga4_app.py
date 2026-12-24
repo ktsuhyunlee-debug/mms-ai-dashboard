@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""쇼핑라운지 GA 탐색 보고서 v10.3 · 메뉴 겹침 수정 · API 호출/캐시 최적화 · 숫자 정수 표시.
+"""쇼핑라운지 GA 탐색 보고서 v10.4 · 종합 현황(표) 별도 메뉴 추가 · 일자별 실적표.
 
 Streamlit Secrets:
 [service_account] json = '''서비스 계정 JSON 전체 내용'''
@@ -37,12 +37,13 @@ LOUNGE_TITLE = "KT멤버십>쇼핑라운지"
 # GA4 탐색의 「총 구매 수익」과 같은 grossPurchaseRevenue를 우선 사용합니다.
 GROSS_REVENUE = "grossPurchaseRevenue"
 PURCHASE_TITLE = "KT멤버십>쇼핑라운지>주문>주문완료"
-MENUS = ["01 · 종합 현황", "02 · 고객 분석", "03 · 유입·클릭 분석", "04 · 상품·검색 분석", "05 · 기획전·화면 분석", "06 · 구매 전환 분석"]
-NAV_HELP = ["핵심 KPI · 고객 구성 · 인기 콘텐츠", "성별·연령·OS·등급·재방문·재구매", "유입 채널 · 전체 클릭 · 캠페인", "상품 상세 · 검색어 · 브랜드/카테고리", "기획전 TOP · 화면 조회 순위", "방문 → 상품 상세 → 주문 → 구매"]
+MENUS = ["01 · 종합 현황", "02 · 종합 현황(표)", "03 · 고객 분석", "04 · 유입·클릭 분석", "05 · 상품·검색 분석", "06 · 기획전·화면 분석", "07 · 구매 전환 분석"]
+NAV_HELP = ["핵심 KPI · 고객 구성 · 인기 콘텐츠", "전체·일평균·날짜별 성과를 한눈에", "성별·연령·OS·등급·재방문·재구매", "유입 채널 · 전체 클릭 · 캠페인", "상품 상세 · 검색어 · 브랜드/카테고리", "기획전 TOP · 화면 조회 순위", "방문 → 상품 상세 → 주문 → 구매"]
 # Navigation metadata is deliberately separate from analytics logic.
 # Icon tokens use Streamlit's built-in Material icons; no extra package needed.
 NAV_CARDS = [
     ("종합 현황", "전체 실적 · 고객 · 인기 콘텐츠", ":material/dashboard:", "overview"),
+    ("종합 현황(표)", "전체·일평균·일자별 핵심 실적표", ":material/table_chart:", "overview_table"),
     ("고객 분석", "성별 · 연령 · 재방문 · 재구매", ":material/groups:", "customers"),
     ("유입·클릭 분석", "유입 채널 · 영역별 클릭 · 캠페인", ":material/ads_click:", "traffic"),
     ("상품·검색 분석", "개별 상품 · 검색어 · 카테고리", ":material/search:", "products"),
@@ -1859,6 +1860,220 @@ def conversion_page(cfg,token,start,end,fields,meta):
 
 
 
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 종합 현황(표): 리포트형 원페이지 상세 집계표
+#   · 화면 이벤트 범위와 주문완료 이벤트 범위를 구분합니다.
+#   · 고유 방문 고객은 기간 전체를 별도 조회하며, 날짜별 합계를 사용하지 않습니다.
+#   · 구매 전환율은 방문자→구매자 연결 퍼널로 확인된 전체 기간에만 표시합니다.
+# ─────────────────────────────────────────────────────────────────────────────
+OVERVIEW_TABLE_COLUMNS = [
+    '기간', '방문 고객 수', '신규 사용자 수', '회원가입자 수',
+    '세션 수', '세션당 평균 화면 조회수', '평균 세션 시간',
+    '이탈률 (%)', '구매 고객 수', '구매 건수', '구매 전환율 (%)', '주문금액 (원)'
+]
+
+
+def _ga_frame_or_none(cfg,token,start,end,dimensions,metrics,filter_):
+    try:
+        data, _ = query(cfg,token,start,end,dimensions,metrics,filter_,limit=1000)
+        return data
+    except (GAError,ValueError,KeyError,TypeError):
+        return None
+
+
+def _table_source_reports(cfg,token,start,end,meta):
+    """Fetch four mandatory + two optional reports; reuse shared 10-min GA4 cache."""
+    visit=['activeUsers','newUsers','sessions','screenPageViews']
+    sale=['totalPurchasers','transactions',GROSS_REVENUE]
+    dates=['date']
+    scope=shop_filter()
+    purchases=order_filter()
+    base=[
+        ([],visit,scope), (dates,visit,scope),
+        ([],sale,purchases), (dates,sale,purchases),
+    ]
+    req=[report_payload(start,end,dd,mm,ff,limit=1000) for dd,mm,ff in base]
+    frames=batch_reports(cfg,token,req)
+    if frames is None:
+        frames=[_ga_frame_or_none(cfg,token,start,end,dd,mm,ff) for dd,mm,ff in base]
+    optional=['averageSessionDuration','bounceRate']
+    if field_is_available(meta,*optional):
+        ext=[([],optional,scope),(dates,optional,scope)]
+        req=[report_payload(start,end,dd,mm,ff,limit=1000) for dd,mm,ff in ext]
+        more=batch_reports(cfg,token,req)
+        if more is None:
+            more=[_ga_frame_or_none(cfg,token,start,end,dd,mm,ff) for dd,mm,ff in ext]
+    else:more=[None,None]
+    return frames+more
+
+
+def _table_num(frame_, field, default=None):
+    if frame_ is None or frame_.empty or field not in frame_.columns:
+        return default
+    value=pd.to_numeric(frame_.iloc[0][field],errors='coerce')
+    return float(value) if pd.notna(value) else default
+
+
+def _table_duration(value):
+    if value is None or pd.isna(value):return '—'
+    seconds=max(0,int(round(float(value))))
+    hours,remaining=divmod(seconds,3600)
+    mins,secs=divmod(remaining,60)
+    return f'{hours:02d}:{mins:02d}:{secs:02d}' if hours else f'{mins:02d}:{secs:02d}'
+
+
+def _table_div(numerator,denominator,multiplier=1):
+    if numerator is None or denominator is None or denominator<=0:return None
+    return float(numerator)/float(denominator)*multiplier
+
+
+def _table_day_key(v):
+    value=str(v).strip()
+    try:return pd.to_datetime(value,format='%Y%m%d').strftime('%Y-%m-%d')
+    except (TypeError,ValueError):return ''
+
+
+def build_overview_table(start,end,frames,overall_converted=None):
+    """Pure aggregation: distinct period totals are NOT sums of daily users.
+
+    6 source frames: overall/daily lounge views, overall/daily purchase,
+    overall/daily optional session metrics. None represents unavailable data.
+    """
+    visit_all, visit_days, sale_all, sale_days, session_all, session_days=frames
+    calendar=pd.DataFrame({'기간':pd.date_range(start,end,freq='D').strftime('%Y-%m-%d')})
+    current=calendar.copy()
+    groups=[(visit_days,['activeUsers','newUsers','sessions','screenPageViews']),
+            (sale_days,['totalPurchasers','transactions',GROSS_REVENUE]),
+            (session_days,['averageSessionDuration','bounceRate'])]
+    for source,keys in groups:
+        if source is None:
+            for key in keys:current[key]=float('nan')
+            continue
+        if source.empty or 'date' not in source:
+            for key in keys:current[key]=0.0 if key not in ('averageSessionDuration','bounceRate') else float('nan')
+            continue
+        part=source.copy()
+        part['기간']=part['date'].map(_table_day_key)
+        part=part[part['기간'].ne('')].drop(columns=['date'])
+        use=[key for key in keys if key in part.columns]
+        if use:
+            part=part[['기간']+use].drop_duplicates('기간')
+            current=current.merge(part,on='기간',how='left')
+        for key in keys:
+            if key not in current:current[key]=float('nan')
+            elif key not in ('averageSessionDuration','bounceRate'):
+                current[key]=current[key].fillna(0)
+
+    def build(day,totals=False,average=False):
+        def raw(metric,source):
+            return _table_num(source,metric) if totals else (
+                float(day[metric]) if metric in day and pd.notna(day[metric]) else None)
+        v_source=visit_all if totals else None
+        p_source=sale_all if totals else None
+        se_source=session_all if totals else None
+        users=raw('activeUsers',v_source)
+        new=raw('newUsers',v_source)
+        # App-scoped newUsers often requires first_open/first_visit events.
+        # Filtering to lounge screen events can report an artificial zero:
+        # treat it as unavailable rather than claiming no new customers.
+        if new==0 and users is not None and users>0:
+            new=None
+        sessions=raw('sessions',v_source)
+        screens=raw('screenPageViews',v_source)
+        buyers=raw('totalPurchasers',p_source)
+        txs=raw('transactions',p_source)
+        sales=raw(GROSS_REVENUE,p_source)
+        duration=raw('averageSessionDuration',se_source)
+        bounce=raw('bounceRate',se_source)
+        return {
+            '기간': '전체' if totals else str(day['기간']),
+            '방문 고객 수':users, '신규 사용자 수':new,
+            '회원가입자 수':None,  # separately tagged sign_up attribution unconfirmed
+            '세션 수':sessions,
+            '세션당 평균 화면 조회수':_table_div(screens,sessions),
+            '평균 세션 시간':_table_duration(duration),
+            '이탈률 (%)':bounce*100 if bounce is not None else None,
+            '구매 고객 수':buyers,
+            '구매 건수':txs,
+            '구매 전환율 (%)':overall_converted if totals else None,
+            '주문금액 (원)':sales,
+        }
+
+    total=build({},totals=True)
+    # '일평균' : mean of unique customers per *day*, not selected-period unique / days.
+    # Session-level ratios retain their whole-period weighted value, not mean of ratios.
+    avg={'기간':'일평균'}
+    daily_rows=[build(row) for row in current.to_dict('records')]
+    day_count=len(calendar)
+    for name in OVERVIEW_TABLE_COLUMNS[1:]:
+        if name in ('평균 세션 시간','이탈률 (%)','세션당 평균 화면 조회수'):
+            avg[name]=total[name]
+        elif name in ('구매 전환율 (%)','회원가입자 수'):
+            avg[name]=None
+        elif name in ('방문 고객 수','신규 사용자 수','구매 고객 수'):
+            # mean of daily distinct-user counts (daily_users may have repeat visitors).
+            avg[name]=(sum((r[name] or 0) for r in daily_rows)/day_count
+                       if day_count and all(r[name] is not None for r in daily_rows) else None)
+        else:
+            # additive metrics can be divided by the number of calendar days.
+            avg[name]=(total[name]/day_count if total[name] is not None and day_count else None)
+    table=pd.DataFrame([total,avg]+list(reversed(daily_rows)),columns=OVERVIEW_TABLE_COLUMNS)
+    return table
+
+
+def _table_styler(df):
+    """Number cells remain numeric so DataFrame sorting and Excel exports work."""
+    compact=df.style.format({
+        col:('{:.0f}%' if col.endswith('(%)') else '{:,.0f}')
+        for col in df.select_dtypes(include='number').columns
+    },na_rep='—')
+    return compact.apply(lambda r:[
+        ('background-color:#E8F0FF;color:#2B4B8D;font-weight:700' if r['기간']=='전체'
+         else 'background-color:#F0F5FF;color:#425A81' if r['기간']=='일평균' else '')
+        for _ in r],axis=1)
+
+
+def overview_table_page(cfg,token,start,end,fields,meta):
+    st.subheader('종합 현황 · 실적표')
+    st.caption('올려준 예시처럼 **전체 → 일평균 → 최신 날짜순**으로 일자별 핵심 실적을 한눈에 확인합니다.')
+    st.info('집계 대상은 KT멤버십 GA4 전체 속성이 아닌 **쇼핑라운지 관련 화면과 주문완료 이벤트**입니다. '
+            'GA4 원본 속성 전체를 조회한 표와 숫자가 다를 수 있습니다.')
+    frames=_table_source_reports(cfg,token,start,end,meta)
+    if frames[0] is None or frames[1] is None:
+        st.error('방문 실적 데이터를 조회하지 못했습니다. 날짜별 값을 0으로 대체하지 않았습니다.')
+        return
+    if frames[2] is None or frames[3] is None:
+        st.warning('구매 데이터 조회가 제한되어 구매 관련 열은 표시할 수 없습니다. 0건으로 해석하지 마세요.')
+    if frames[4] is None or frames[5] is None:
+        st.caption('평균 세션 시간 또는 이탈률은 GA4 측정항목 조합/권한에 따라 조회되지 않을 수 있습니다.')
+    linked=funnel(cfg,token,start,end,fields.get('page1'))
+    conversion=100*linked[1]/linked[0] if linked and linked[0]>0 else None
+    data=build_overview_table(start,end,frames,overall_converted=conversion)
+    st.caption('단위 · 고객/세션/구매는 건수, 금액은 원, 비율은 % · 숫자 소수점 없이 표시 · 좌우로 스크롤 가능')
+    st.dataframe(_table_styler(data),hide_index=True,use_container_width=True,
+                 height=min(830,max(340,34*(len(data)+1))))
+    st.caption('**전체** 고객 수는 전체 기간의 중복을 제거한 값이므로 일자별 고객 수의 합과 다를 수 있습니다. '
+               '**일평균** 고객 수는 날짜별 고유 고객의 평균이며, 세션/구매 건수/금액은 전체 합계를 조회 일수로 나눈 값입니다.')
+    st.caption('회원가입자 수는 쇼핑라운지에 귀속되는 회원가입 이벤트가 검증되지 않아 **—**로 표시합니다. '
+               'GA4 신규 사용자 수는 쇼핑라운지 최초 방문자 수와 다르며, 화면 필터의 0은 미확인 처리합니다. '
+               '구매 전환율은 방문→구매 고객 연결이 확인된 **전체 기간만** 표시하며, '
+               '일자별 전환율은 집계값으로 추정하지 않습니다. '
+               '평균 세션 시간과 이탈률은 GA4 세션 측정값이며 쇼핑라운지 화면 단독 체류시간/이탈을 뜻하지 않을 수 있습니다.')
+    a,b=st.columns(2)
+    with a:
+        st.download_button('전체 실적표 엑셀 다운로드',excel_bytes(data),
+            file_name=f'쇼핑라운지_종합현황표_{start}_{end}.xlsx',
+            mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            use_container_width=True,key='ga104_table_excel')
+    with b:
+        export=data.copy()
+        for name in export.select_dtypes(include='number').columns:
+            export[name]=export[name].round(0).astype('Int64')
+        st.download_button('전체 실적표 CSV 다운로드',export.to_csv(index=False).encode('utf-8-sig'),
+            file_name=f'쇼핑라운지_종합현황표_{start}_{end}.csv',
+            mime='text/csv',use_container_width=True,key='ga104_table_csv')
+
 def choose_nav_page(menu):
     """Streamlit executes button callbacks *before* the next script run.
 
@@ -1868,7 +2083,7 @@ def choose_nav_page(menu):
 
 
 def render_sidebar_navigation():
-    """High-contrast, grouped, keyboard-operable navigation for six stable menus.
+    """High-contrast, grouped, keyboard-operable navigation for seven stable menus.
 
     Keep menu labels in MENUS to preserve the established handler mapping.
     State is not stored in query params and no analytics requests occur here.
@@ -1887,9 +2102,9 @@ def render_sidebar_navigation():
             st.session_state['ga_nav_selected_v102']=legacy if legacy in MENUS else MENUS[0]
         chosen=st.session_state['ga_nav_selected_v102']
         for index,(name,description,icon,slug) in enumerate(NAV_CARDS):
-            if index in (0,1):
+            if index in (0,2):
                 label='OVERVIEW' if index==0 else 'ANALYSIS'
-                count='01' if index==0 else '05'
+                count='02' if index==0 else '05'
                 st.markdown(
                     f'<div class="ga-sidebar-group"><span>{label}</span>'
                     f'<span class="ga-sidebar-count">{count}</span></div>',
@@ -1932,6 +2147,9 @@ def main():
         st.caption(type(exc).__name__)
         st.stop()
     chosen=render_sidebar_navigation()
+    # The table report uses a wider canvas, so key numbers fit on one line.
+    if chosen==MENUS[1]:
+        st.markdown('<style>.block-container{max-width:1900px!important;padding-left:1.3rem!important;padding-right:1.3rem!important}</style>',unsafe_allow_html=True)
     start,end=choose_dates()
     with st.sidebar:
         if st.button('최신 데이터 다시 조회',icon=':material/refresh:',
@@ -1958,13 +2176,13 @@ def main():
     except GAError as e:
         st.error('GA4 필드 정보를 가져올 수 없습니다: '+str(e));st.stop()
     fields=info_fields(meta)
-    handlers=[main_page,customers_page,traffic_page,products_page,promotions_page,conversion_page]
+    handlers=[main_page,overview_table_page,customers_page,traffic_page,products_page,promotions_page,conversion_page]
     with st.spinner('선택한 메뉴의 분석 데이터를 조회하고 있습니다...'):
         handlers[MENUS.index(chosen)](cfg,token,start,end,fields,meta)
     with st.sidebar.expander('관리자용 · GA4 필드 진단',expanded=False):
         st.dataframe(pd.DataFrame([{'필드':k,'API 이름':v or '미등록/미확인'} for k,v in fields.items()]),
                      hide_index=True,use_container_width=True)
-    st.caption('v10.3 · 읽기 전용 GA4 Data API · 조회 데이터 10분 캐시 · 확인되지 않은 이벤트 연결/전환율은 계산하지 않습니다. '
+    st.caption('v10.4 · 읽기 전용 GA4 Data API · 조회 데이터 10분 캐시 · 확인되지 않은 이벤트 연결/전환율은 계산하지 않습니다. '
                '전체 데이터 표는 **집계 상세 데이터**이며 원본 고객 로그가 아닙니다.')
 
 
