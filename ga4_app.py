@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""쇼핑라운지 GA 탐색 보고서 v10.4 · 종합 현황(표) 별도 메뉴 추가 · 일자별 실적표.
+"""쇼핑라운지 GA 탐색 보고서 v10.5 · 가입/최초 이용/첫구매/재구매 구분 · 일별 구매 전환율.
 
 Streamlit Secrets:
 [service_account] json = '''서비스 계정 JSON 전체 내용'''
@@ -18,6 +18,7 @@ import html
 import json
 import re
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -922,7 +923,7 @@ def funnel(cfg,token,start,end,field):
                 except (ValueError,TypeError):continue
                 if label.startswith('1.') or '쇼핑라운지 진입' in label:found[1]=number
                 elif label.startswith('2.') or '주문완료 구매' in label:found[2]=number
-            if 1 in found and 2 in found:return found[1],found[2]
+            if 1 in found and found[1]>0:return found[1],found.get(2,0.0)
     except (GAError,TypeError,ValueError,KeyError,IndexError):pass
     return None
 
@@ -1862,16 +1863,134 @@ def conversion_page(cfg,token,start,end,fields,meta):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 종합 현황(표): 리포트형 원페이지 상세 집계표
-#   · 화면 이벤트 범위와 주문완료 이벤트 범위를 구분합니다.
-#   · 고유 방문 고객은 기간 전체를 별도 조회하며, 날짜별 합계를 사용하지 않습니다.
-#   · 구매 전환율은 방문자→구매자 연결 퍼널로 확인된 전체 기간에만 표시합니다.
+# 종합 현황(표) · 비슷하게 보이는 신규/구매 고객 지표를 명확하게 구분
+#   - KT멤버십 회원가입 이벤트: sign_up (속성 전체; 실제 가입 이벤트인지 검증 필요)
+#   - 쇼핑라운지 최초 이용 / 첫 구매 / 누적 재구매: 과거 사용자별 이력 필요.
+#     GA4 Data API 집계만으로 확인할 수 없으므로 임의 숫자 생성 금지.
+#   - 일별 구매 전환율: 해당 하루의 방문 -> 구매 고객 퍼널로 계산.
 # ─────────────────────────────────────────────────────────────────────────────
 OVERVIEW_TABLE_COLUMNS = [
-    '기간', '방문 고객 수', '신규 사용자 수', '회원가입자 수',
-    '세션 수', '세션당 평균 화면 조회수', '평균 세션 시간',
-    '이탈률 (%)', '구매 고객 수', '구매 건수', '구매 전환율 (%)', '주문금액 (원)'
+    '기간', '방문 고객 수', 'KT멤버십 신규 가입자 수',
+    '쇼핑라운지 최초 이용 고객 수', '쇼핑라운지 첫 구매 고객 수',
+    '쇼핑라운지 재구매 고객 수', '세션 수', '세션당 평균 화면 조회수',
+    '평균 세션 시간', '이탈률 (%)', '구매 고객 수', '구매 건수',
+    '구매 전환율 (%)', '주문금액 (원)'
 ]
+
+
+def signup_reports(cfg, token, start, end):
+    """Get event-scoped signup counts, NEVER the GA4 'newUsers' proxy.
+
+    `sign_up` must be validated by the KT멤버십 analytics owner before its
+    numbers are treated as definitive company registration records.  Empty
+    current-period responses cannot distinguish no registrations from missing
+    instrumentation, so only show 0 when the event has appeared historically.
+    """
+    event=f_eq('eventName','sign_up')
+    begin=min(start, end-dt.timedelta(days=179))
+    base=[report_payload(start,end,[],['totalUsers'],event),
+          report_payload(start,end,['date'],['totalUsers'],event,limit=1000)]
+    bundle=batch_reports(cfg,token,base)
+    if bundle is None:
+        bundle=[_ga_frame_or_none(cfg,token,start,end,[],['totalUsers'],event),
+                _ga_frame_or_none(cfg,token,start,end,['date'],['totalUsers'],event)]
+    if any(v is None for v in bundle):return (None,None,'GA4 가입 이벤트 조회 실패')
+    total,by_day=bundle
+    if not total.empty and not by_day.empty:
+        return total,by_day,'sign_up 이벤트 기록 · KT멤버십 공식 가입 이벤트 여부 확인 필요'
+    # Query historical event names: no evidence = not a trustworthy zero.
+    older,_=safe_query(cfg,token,begin,end,['eventName'],['eventCount'],event,
+                       show_error=False,limit=10)
+    if older is None or older.empty:
+        return None,None,'sign_up 이벤트 수집을 확인하지 못했습니다'
+    # Verified that the GA4 property has event instrumentation; zero is now
+    # a legitimate observed period count (not an assumed 0 for an API failure).
+    zero_total=pd.DataFrame([{'totalUsers':0}])
+    zero_daily=pd.DataFrame(columns=['date','totalUsers'])
+    return (total if not total.empty else zero_total), (by_day if not by_day.empty else zero_daily), 'sign_up 이벤트 기록 확인 · KT멤버십 가입 귀속 검증 필요'
+
+
+def _daily_funnel_payload(day, page1_field):
+    """Closed, ordered same-day user funnel; not a same-session funnel."""
+    if page1_field:
+        first={'andGroup':{'expressions':[
+            {'funnelEventFilter':{'eventName':'screen_view'}},
+            {'funnelFieldFilter':{'fieldName':page1_field,
+             'stringFilter':{'matchType':'EXACT','value':LOUNGE_TITLE}}}
+        ]}}
+    else:
+        first={'andGroup':{'expressions':[
+            {'funnelEventFilter':{'eventName':'screen_view'}},
+            {'funnelFieldFilter':{'fieldName':'unifiedScreenName',
+             'stringFilter':{'matchType':'CONTAINS','value':LOUNGE_TITLE}}}
+        ]}}
+    second={'andGroup':{'expressions':[
+        {'funnelEventFilter':{'eventName':'purchase'}},
+        {'funnelFieldFilter':{'fieldName':'unifiedScreenName',
+         'stringFilter':{'matchType':'CONTAINS','value':PURCHASE_TITLE}}}
+    ]}}
+    return {'dateRanges':[{'startDate':day,'endDate':day}],
+            'funnel':{'isOpenFunnel':False,'steps':[
+                {'name':'쇼핑라운지 진입','filterExpression':first},
+                {'name':'주문완료 구매','filterExpression':second}]},
+            'limit':'10'}
+
+
+def _daily_funnel_rate(response):
+    """Only count users actually observed at both ordered funnel steps."""
+    for section in ('funnelVisualization','funnelTable'):
+        report=response.get(section,{}) or {}
+        dimensions=[v.get('name') for v in report.get('dimensionHeaders',[])]
+        metrics=[v.get('name') for v in report.get('metricHeaders',[])]
+        if 'funnelStepName' not in dimensions or 'activeUsers' not in metrics:
+            continue
+        step_i=dimensions.index('funnelStepName')
+        metric_i=metrics.index('activeUsers')
+        observed={}
+        for record in report.get('rows',[]):
+            dimvals=record.get('dimensionValues',[])
+            metvals=record.get('metricValues',[])
+            if len(dimvals)<=step_i or len(metvals)<=metric_i:continue
+            label=dimvals[step_i].get('value','')
+            try:users=float(metvals[metric_i].get('value',''))
+            except (ValueError,TypeError):continue
+            if label.startswith('1.') or '쇼핑라운지 진입' in label:
+                observed[1]=users
+            elif label.startswith('2.') or '주문완료 구매' in label:
+                observed[2]=users
+        if 1 in observed and observed[1]>0:
+            # A missing step 2 means zero purchasers only if step 1 exists and
+            # the API returned valid step headers/rows.
+            ratio=100.0*observed.get(2,0.0)/observed[1]
+            return ratio if 0<=ratio<=100 else None
+    return None
+
+
+@st.cache_data(ttl=600,max_entries=40,show_spinner=False)
+def cached_daily_funnel_rates(property_id,account_email,day_values,field,_token):
+    """Parallel API lookups, memoized for 10 min, no Streamlit calls in threads.
+
+    Day-by-day reports deliberately prevent a Dec 23 visit / Dec 24 purchase
+    from being counted as a Dec 23 same-day conversion. Each day's result
+    still describes a unique-user funnel, NOT proof of same GA4 session.
+    """
+    url=f'{ALPHA}/properties/{property_id}:runFunnelReport'
+    def run(day):
+        try:
+            result=requests.post(url,
+                headers={'Authorization':f'Bearer {_token}'},
+                json=_daily_funnel_payload(day,field),timeout=25)
+            if not result.ok:return day,None
+            return day,_daily_funnel_rate(result.json())
+        except (requests.RequestException,ValueError,TypeError,KeyError):
+            return day,None
+    results={}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures=[pool.submit(run,d) for d in day_values]
+        for item in as_completed(futures):
+            day,value=item.result()
+            results[day]=value
+    return results
 
 
 def _ga_frame_or_none(cfg,token,start,end,dimensions,metrics,filter_):
@@ -1934,24 +2053,24 @@ def _table_day_key(v):
     except (TypeError,ValueError):return ''
 
 
-def build_overview_table(start,end,frames,overall_converted=None):
-    """Pure aggregation: distinct period totals are NOT sums of daily users.
-
-    6 source frames: overall/daily lounge views, overall/daily purchase,
-    overall/daily optional session metrics. None represents unavailable data.
-    """
+def build_overview_table(start,end,frames,overall_converted=None,
+                         signup_frames=(None,None),daily_conversion=None):
+    """Assemble aggregate date report without inventing lifetime cohorts."""
     visit_all, visit_days, sale_all, sale_days, session_all, session_days=frames
+    signup_all,signup_days=signup_frames
     calendar=pd.DataFrame({'기간':pd.date_range(start,end,freq='D').strftime('%Y-%m-%d')})
     current=calendar.copy()
-    groups=[(visit_days,['activeUsers','newUsers','sessions','screenPageViews']),
+    groups=[(visit_days,['activeUsers','sessions','screenPageViews']),
             (sale_days,['totalPurchasers','transactions',GROSS_REVENUE]),
-            (session_days,['averageSessionDuration','bounceRate'])]
+            (session_days,['averageSessionDuration','bounceRate']),
+            (signup_days,['totalUsers'])]
     for source,keys in groups:
         if source is None:
             for key in keys:current[key]=float('nan')
             continue
         if source.empty or 'date' not in source:
-            for key in keys:current[key]=0.0 if key not in ('averageSessionDuration','bounceRate') else float('nan')
+            for key in keys:
+                current[key]=(float('nan') if key in ('averageSessionDuration','bounceRate') else 0.0)
             continue
         part=source.copy()
         part['기간']=part['date'].map(_table_day_key)
@@ -1965,7 +2084,7 @@ def build_overview_table(start,end,frames,overall_converted=None):
             elif key not in ('averageSessionDuration','bounceRate'):
                 current[key]=current[key].fillna(0)
 
-    def build(day,totals=False,average=False):
+    def build(day,totals=False):
         def raw(metric,source):
             return _table_num(source,metric) if totals else (
                 float(day[metric]) if metric in day and pd.notna(day[metric]) else None)
@@ -1973,12 +2092,6 @@ def build_overview_table(start,end,frames,overall_converted=None):
         p_source=sale_all if totals else None
         se_source=session_all if totals else None
         users=raw('activeUsers',v_source)
-        new=raw('newUsers',v_source)
-        # App-scoped newUsers often requires first_open/first_visit events.
-        # Filtering to lounge screen events can report an artificial zero:
-        # treat it as unavailable rather than claiming no new customers.
-        if new==0 and users is not None and users>0:
-            new=None
         sessions=raw('sessions',v_source)
         screens=raw('screenPageViews',v_source)
         buyers=raw('totalPurchasers',p_source)
@@ -1986,40 +2099,47 @@ def build_overview_table(start,end,frames,overall_converted=None):
         sales=raw(GROSS_REVENUE,p_source)
         duration=raw('averageSessionDuration',se_source)
         bounce=raw('bounceRate',se_source)
+        signup=_table_num(signup_all,'totalUsers') if totals else (
+            float(day['totalUsers']) if 'totalUsers' in day and pd.notna(day['totalUsers']) else None)
+        conversion=overall_converted if totals else (daily_conversion or {}).get(str(day['기간']))
         return {
-            '기간': '전체' if totals else str(day['기간']),
-            '방문 고객 수':users, '신규 사용자 수':new,
-            '회원가입자 수':None,  # separately tagged sign_up attribution unconfirmed
+            '기간':'전체' if totals else str(day['기간']),
+            '방문 고객 수':users,
+            'KT멤버십 신규 가입자 수':signup,
+            # These need user-level longitudinal history covering the entire
+            # lounge. `newUsers` and `firstTimePurchasers` describe the GA4
+            # property, and must NOT be mislabeled as lounge first activity.
+            '쇼핑라운지 최초 이용 고객 수':None,
+            '쇼핑라운지 첫 구매 고객 수':None,
+            '쇼핑라운지 재구매 고객 수':None,
             '세션 수':sessions,
             '세션당 평균 화면 조회수':_table_div(screens,sessions),
             '평균 세션 시간':_table_duration(duration),
             '이탈률 (%)':bounce*100 if bounce is not None else None,
             '구매 고객 수':buyers,
             '구매 건수':txs,
-            '구매 전환율 (%)':overall_converted if totals else None,
+            '구매 전환율 (%)':conversion,
             '주문금액 (원)':sales,
         }
-
     total=build({},totals=True)
-    # '일평균' : mean of unique customers per *day*, not selected-period unique / days.
-    # Session-level ratios retain their whole-period weighted value, not mean of ratios.
-    avg={'기간':'일평균'}
     daily_rows=[build(row) for row in current.to_dict('records')]
     day_count=len(calendar)
+    avg={'기간':'일평균'}
     for name in OVERVIEW_TABLE_COLUMNS[1:]:
         if name in ('평균 세션 시간','이탈률 (%)','세션당 평균 화면 조회수'):
             avg[name]=total[name]
-        elif name in ('구매 전환율 (%)','회원가입자 수'):
+        elif name=='구매 전환율 (%)':
+            # A ratio must not be arithmetically averaged across days.
+            avg[name]=total[name]
+        elif name in ('쇼핑라운지 최초 이용 고객 수','쇼핑라운지 첫 구매 고객 수',
+                      '쇼핑라운지 재구매 고객 수'):
             avg[name]=None
-        elif name in ('방문 고객 수','신규 사용자 수','구매 고객 수'):
-            # mean of daily distinct-user counts (daily_users may have repeat visitors).
-            avg[name]=(sum((r[name] or 0) for r in daily_rows)/day_count
+        elif name in ('방문 고객 수','구매 고객 수'):
+            avg[name]=(sum(r[name] for r in daily_rows)/day_count
                        if day_count and all(r[name] is not None for r in daily_rows) else None)
         else:
-            # additive metrics can be divided by the number of calendar days.
             avg[name]=(total[name]/day_count if total[name] is not None and day_count else None)
-    table=pd.DataFrame([total,avg]+list(reversed(daily_rows)),columns=OVERVIEW_TABLE_COLUMNS)
-    return table
+    return pd.DataFrame([total,avg]+list(reversed(daily_rows)),columns=OVERVIEW_TABLE_COLUMNS)
 
 
 def _table_styler(df):
@@ -2036,43 +2156,68 @@ def _table_styler(df):
 
 def overview_table_page(cfg,token,start,end,fields,meta):
     st.subheader('종합 현황 · 실적표')
-    st.caption('올려준 예시처럼 **전체 → 일평균 → 최신 날짜순**으로 일자별 핵심 실적을 한눈에 확인합니다.')
-    st.info('집계 대상은 KT멤버십 GA4 전체 속성이 아닌 **쇼핑라운지 관련 화면과 주문완료 이벤트**입니다. '
-            'GA4 원본 속성 전체를 조회한 표와 숫자가 다를 수 있습니다.')
+    st.caption('**전체 → 일평균 → 최신 날짜순** · 방문과 가입, 첫 방문과 첫 구매를 서로 다른 지표로 구분합니다.')
+    st.info('**쇼핑라운지 이용·구매** 지표와 **KT멤버십 앱 전체 회원가입** 지표는 집계 범위가 다릅니다. '
+            '가입 이벤트가 KT멤버십 회원가입 완료를 뜻하는지는 운영지원팀 검증이 필요합니다.')
     frames=_table_source_reports(cfg,token,start,end,meta)
     if frames[0] is None or frames[1] is None:
-        st.error('방문 실적 데이터를 조회하지 못했습니다. 날짜별 값을 0으로 대체하지 않았습니다.')
+        st.error('쇼핑라운지 방문 실적 데이터를 가져오지 못했습니다. 다른 지표를 0으로 채우지 않았습니다.')
         return
     if frames[2] is None or frames[3] is None:
-        st.warning('구매 데이터 조회가 제한되어 구매 관련 열은 표시할 수 없습니다. 0건으로 해석하지 마세요.')
-    if frames[4] is None or frames[5] is None:
-        st.caption('평균 세션 시간 또는 이탈률은 GA4 측정항목 조합/권한에 따라 조회되지 않을 수 있습니다.')
+        st.warning('구매 데이터 조회가 제한되어 구매 관련 열이 비어 있을 수 있습니다.')
+    signup_total,signup_daily,signup_status=signup_reports(cfg,token,start,end)
     linked=funnel(cfg,token,start,end,fields.get('page1'))
     conversion=100*linked[1]/linked[0] if linked and linked[0]>0 else None
-    data=build_overview_table(start,end,frames,overall_converted=conversion)
-    st.caption('단위 · 고객/세션/구매는 건수, 금액은 원, 비율은 % · 숫자 소수점 없이 표시 · 좌우로 스크롤 가능')
+    days=pd.date_range(start,end,freq='D').strftime('%Y-%m-%d').tolist()
+    daily_rates={}
+    with st.expander('일별 구매 전환율 조회 안내',expanded=False):
+        st.write('날짜마다 **쇼핑라운지 방문 후 같은 날 구매까지 이어진 고객 비율**을 '
+                 'GA4 순차 퍼널로 집계합니다. 구매 건수÷방문 고객 수를 대입하지 않습니다.')
+        st.write('같은 날짜 안에서 연결된 이용자를 집계하며 동일 세션 내 구매까지 보증하지는 않습니다. '
+                 '1일 기준 퍼널을 조회하므로 시간이 소요될 수 있습니다.')
+    calculate=st.toggle('일별 구매 전환율 계산',value=len(days)<=7,key='ga105_daily_conversion',
+                        help='GA4 순차 퍼널을 날짜별로 조회합니다. 끄면 화면을 빠르게 볼 수 있습니다.')
+    if calculate and len(days)<=31:
+        with st.spinner('일별 구매 전환율을 계산하고 있습니다...'):
+            daily_rates=cached_daily_funnel_rates(
+                str(cfg['property']),str(cfg['service_account_info']['client_email']),
+                tuple(days),fields.get('page1'),token)
+    elif len(days)>31 and calculate:
+        st.warning('조회 기간이 31일을 초과하면 요청량을 줄이기 위해 일별 전환율은 표시하지 않습니다. '
+                   '31일 이내의 기간을 선택해 주세요. 전체 기간 전환율은 표시됩니다.')
+    if not calculate and len(days)>7:
+        st.caption('속도를 위해 8일 이상 조회 기간에서는 일별 전환율 계산을 기본으로 끕니다. 위 스위치를 켜면 날짜별 퍼널을 조회합니다.')
+    data=build_overview_table(start,end,frames,overall_converted=conversion,
+        signup_frames=(signup_total,signup_daily),daily_conversion=daily_rates)
+    st.caption('**회원가입 이벤트:** '+signup_status+' · `sign_up` 이벤트의 고유 고객 수 기준입니다.')
+    if signup_total is not None:
+        st.warning('`sign_up` 값은 현재 KT멤버십 GA4 속성 전체 기준 **잠정 집계**입니다. '
+                   '운영지원팀이 해당 이벤트가 KT멤버십 신규 가입 완료를 의미한다고 확인한 후 확정 지표로 사용해 주세요.')
+    st.caption('**최초 이용·첫 구매·재구매:** 이 세 지표는 고객별 과거 쇼핑라운지 이력과 '
+               '구매 기록을 연결해야 합니다. 현재 GA4 집계 API로는 정확히 계산할 수 없어 `—`로 표시합니다. '
+               '원본 이벤트/회원 식별 이력(BigQuery 등) 연결 후 활성화할 수 있습니다.')
+    st.caption('**구매 전환율:** 전체 기간은 방문→구매 고객 순차 퍼널, 날짜별은 해당 1일 안에서 완료한 '
+               '순차 퍼널 기준입니다. 동일 방문 세션 내 전환율과는 다릅니다. '
+               '전환율의 `일평균` 행에는 일별 비율 평균이 아닌 **전체 기간 전환율**을 표시합니다.')
+    st.caption('단위: 고객 수·건수·원 / 비율: % · 천 단위 쉼표 · 소수점 제외 · 좌우 스크롤')
     st.dataframe(_table_styler(data),hide_index=True,use_container_width=True,
                  height=min(830,max(340,34*(len(data)+1))))
-    st.caption('**전체** 고객 수는 전체 기간의 중복을 제거한 값이므로 일자별 고객 수의 합과 다를 수 있습니다. '
-               '**일평균** 고객 수는 날짜별 고유 고객의 평균이며, 세션/구매 건수/금액은 전체 합계를 조회 일수로 나눈 값입니다.')
-    st.caption('회원가입자 수는 쇼핑라운지에 귀속되는 회원가입 이벤트가 검증되지 않아 **—**로 표시합니다. '
-               'GA4 신규 사용자 수는 쇼핑라운지 최초 방문자 수와 다르며, 화면 필터의 0은 미확인 처리합니다. '
-               '구매 전환율은 방문→구매 고객 연결이 확인된 **전체 기간만** 표시하며, '
-               '일자별 전환율은 집계값으로 추정하지 않습니다. '
-               '평균 세션 시간과 이탈률은 GA4 세션 측정값이며 쇼핑라운지 화면 단독 체류시간/이탈을 뜻하지 않을 수 있습니다.')
+    st.caption('전체 고유 고객은 일별 고객 수를 더해 계산하지 않습니다. '
+               '일평균 고객 수는 날짜별 평균이며, 평균 세션 시간과 이탈률은 쇼핑라운지 화면만의 지표가 아닐 수 있습니다.')
     a,b=st.columns(2)
     with a:
         st.download_button('전체 실적표 엑셀 다운로드',excel_bytes(data),
             file_name=f'쇼핑라운지_종합현황표_{start}_{end}.xlsx',
             mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-            use_container_width=True,key='ga104_table_excel')
+            use_container_width=True,key='ga105_table_excel')
     with b:
         export=data.copy()
         for name in export.select_dtypes(include='number').columns:
             export[name]=export[name].round(0).astype('Int64')
         st.download_button('전체 실적표 CSV 다운로드',export.to_csv(index=False).encode('utf-8-sig'),
             file_name=f'쇼핑라운지_종합현황표_{start}_{end}.csv',
-            mime='text/csv',use_container_width=True,key='ga104_table_csv')
+            mime='text/csv',use_container_width=True,key='ga105_table_csv')
+
 
 def choose_nav_page(menu):
     """Streamlit executes button callbacks *before* the next script run.
@@ -2182,7 +2327,7 @@ def main():
     with st.sidebar.expander('관리자용 · GA4 필드 진단',expanded=False):
         st.dataframe(pd.DataFrame([{'필드':k,'API 이름':v or '미등록/미확인'} for k,v in fields.items()]),
                      hide_index=True,use_container_width=True)
-    st.caption('v10.4 · 읽기 전용 GA4 Data API · 조회 데이터 10분 캐시 · 확인되지 않은 이벤트 연결/전환율은 계산하지 않습니다. '
+    st.caption('v10.5 · 읽기 전용 GA4 Data API · 조회 데이터 10분 캐시 · 확인되지 않은 이벤트 연결/전환율은 계산하지 않습니다. '
                '전체 데이터 표는 **집계 상세 데이터**이며 원본 고객 로그가 아닙니다.')
 
 
