@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""쇼핑라운지 GA 탐색 보고서 v11.13 · 네이비 인사이트 UI · C+B 퍼널 · 구매 이벤트 자동 점검 · 7개 메뉴 유지.
+"""쇼핑라운지 GA 탐색 보고서 v11.14 · 네이비 인사이트 UI · C+B 퍼널 · 구매 이벤트 자동 점검 · 7개 메뉴 유지.
 
 Streamlit Secrets:
 [service_account] json = '''서비스 계정 JSON 전체 내용'''
@@ -55,7 +55,7 @@ NAV_CARDS = [
 BLUE, TEAL, ORANGE, LIGHT = "#294A7B", "#A8C2E8", "#D1A063", "#E9EFF7"
 
 st.markdown("""<style>
-/* Shopping Lounge GA4 · Navy Insight (flat minimal redesign, v11.13) */
+/* Shopping Lounge GA4 · Navy Insight (flat minimal redesign, v11.14) */
 :root{
  --forest:#121923;--forest2:#08172F;--green:#294A7B;--green2:#063F9A;
  --mint:#A6C2E8;--mint-soft:#E8EFF8;--line:#E3E6E9;--ink:#171F2C;
@@ -2044,13 +2044,65 @@ def _home_screen_popularity(screens,raw=None):
     raw=raw or {};meta=raw.get('metadata',{})
     incomplete=int(raw.get('rowCount',len(screens)) or 0)>len(screens)
     note='홈 제외 쇼핑라운지 하위 화면 전체 조회수 · 진입 직후 순차 이동 횟수가 아님'
-    if incomplete:note+=' · 조회 행 제한: 비중/순위 확인 필요'
+    if incomplete:note+=' · 상세표 조회 행 제한: 전체 비중 미표시 (상단 TOP 5 별도 조회)'
     if meta.get('subjectToThresholding') or meta.get('dataLossFromOtherRow'):note+=' · GA4 개인정보 보호/행 병합 적용'
     data.attrs['rank_incomplete']=incomplete
     if incomplete:
         data['조회 비중(%)']=float('nan')
         by_group['조회 비중(%)']=float('nan')
     return data,by_group,(total if total>0 and not incomplete else None),note
+
+
+
+def _home_destination_rank(cfg,token,start,end,meta,detail=None,detail_total=None):
+    """Independent server-side top 5 of eligible screen names.
+    Unlike a grouped rollup, one GA row per screen already contains that
+    screen's full-period view count. rowCount > 5 is expected, not a failure.
+    """
+    note='홈 제외 쇼핑라운지 하위 화면 전체 조회수 · 진입 직후 순차 이동 횟수가 아님'
+    rank=[];total=None;top_df=None
+    if field_is_available(meta,'unifiedScreenName','screenPageViews'):
+        scope=f_and(
+            f_regex('unifiedScreenName',r'KT멤버십>쇼핑라운지>.+'),
+            f_not(f_regex('unifiedScreenName',r'KT멤버십>쇼핑라운지>\s*(홈|메인|메인화면|HOME|MAIN)\s*'))
+        )
+        # GA orders all matching screen rows BEFORE returning only 5.
+        # The independent total has the same filter but no screen breakdown.
+        top_df,rank_raw=safe_query(cfg,token,start,end,['unifiedScreenName'],['screenPageViews'],
+                                   scope,limit=5,sort='screenPageViews',show_error=False)
+        if top_df is not None:
+            top_df=top_df.rename(columns={'unifiedScreenName':'페이지 제목 및 화면 이름 원문','screenPageViews':'조회수'})
+            rank=_home_rows(top_df,'페이지 제목 및 화면 이름 원문','조회수')
+            if rank:
+                t,total_raw=safe_query(cfg,token,start,end,[],['screenPageViews'],scope,limit=1,show_error=False)
+                total=one(t,'screenPageViews')
+                # A failed/inconsistent denominator must not suppress a valid rank.
+                if total is None or total<=0 or total<sum(v for _,v in rank):
+                    total=None
+                else:
+                    total=float(total)
+                quality_flags=[(rank_raw or {}).get('metadata',{}),(total_raw or {}).get('metadata',{})]
+                if any(m.get('dataLossFromOtherRow') or m.get('subjectToThresholding') or m.get('samplingMetadatas') for m in quality_flags):
+                    note+=' · GA4 집계 제한 적용 가능'
+                if total is None:note+=' · 전체 조회수 미확인: 비중 미표시'
+                else:
+                    note+=' · 전체 하위 화면 조회수 대비 비중'
+                    top_df['조회 비중(%)']=top_df['조회수']/total*100
+                return rank,total,top_df,note
+            # A successful empty report is not a network failure.
+            if top_df.empty:
+                return [],None,top_df,note+' · 선택 기간에 해당 화면 조회 없음'
+    # If the smaller dedicated request fails, the already fetched detail was
+    # server-sorted by screenPageViews. At least five qualifying rows within
+    # that sorted prefix are sufficient for a top 5 even when the full table
+    # is limited. A partial detail cannot establish the percentage denominator.
+    if detail is not None and not detail.empty:
+        fallback=_home_rows(detail,'페이지 제목 및 화면 이름 원문','조회수')
+        if len(fallback)>=5 or not detail.attrs.get('rank_incomplete'):
+            total=detail_total if detail_total and detail_total>=sum(v for _,v in fallback) else None
+            top_df=pd.DataFrame(fallback,columns=['페이지 제목 및 화면 이름 원문','조회수'])
+            return fallback,total,top_df,note+' · 기존 GA4 정렬 조회 기준'+(' · 전체 조회수 미확인: 비중 미표시' if total is None else '')
+    return [],None,None,note+' · GA4 순위 조회 불가'
 
 
 def _home_click_reports(cfg,token,start,end,meta,fields):
@@ -2325,8 +2377,10 @@ def main_page(cfg,token,start,end,fields,meta):
     clicks=button_clicks
     entry_rank=[] if entry is None or entry.attrs.get('rank_incomplete') else _home_rows(entry,'순위 표시','클릭 수')
     entry_total=float(entry['클릭 수'].sum()) if entry_rank else None
-    destination,screen_groups,destination_total,destination_note=_home_screen_popularity(screen,raw)
-    destination_rank=[] if destination is None or destination.attrs.get('rank_incomplete') else _home_rows(destination,'페이지 제목 및 화면 이름 원문','조회수')
+    destination,screen_groups,destination_detail_total,destination_note=_home_screen_popularity(screen,raw)
+    destination_rank,destination_total,destination_top,destination_rank_note=_home_destination_rank(
+        cfg,token,start,end,meta,destination,destination_detail_total)
+
     purchase_items=optional_report(cfg,token,start,end,meta,['itemId','itemName'],['itemsPurchased'],order_filter(),limit=1000,sort='itemsPurchased')
     st.divider()
     a,b,c=st.columns(3,gap='medium')
@@ -2335,7 +2389,7 @@ def main_page(cfg,token,start,end,fields,meta):
     with b:
         _home_rank('KT멤버십 앱 진입 버튼 TOP 5',entry_rank,entry_note,'회',share_total=entry_total)
     with c:
-        _home_rank('쇼핑라운지 내부 방문 화면 TOP 5',destination_rank,destination_note,'회',share_total=destination_total,strip_prefix='KT멤버십>쇼핑라운지>')
+        _home_rank('쇼핑라운지 내부 방문 화면 TOP 5',destination_rank,destination_rank_note,'회',share_total=destination_total,strip_prefix='KT멤버십>쇼핑라운지>')
         st.caption('진입 직후 다음 화면 TOP 5는 순차 이동 데이터가 확인되어야 집계할 수 있습니다.')
     if click_note:st.caption(click_note)
     st.divider()
@@ -2397,7 +2451,8 @@ def main_page(cfg,token,start,end,fields,meta):
         ('24시간 유입·구매',hours,'시간대별 고객은 다른 시간과 중복 가능'),
         ('상품 상세 TOP',popular,'쇼핑라운지 상품 상세 화면 조회'),
         ('기획전',promo,'쇼핑라운지 기획전 화면 조회'),
-        ('내부 방문 화면',destination,'홈 제외 쇼핑라운지 하위 화면 원문 · 전체 조회 순위',destination_note),
+        ('내부 방문 화면 TOP 5',destination_top,'GA4 조회수 내림차순 상위 화면 · 순차 이동 아님',destination_rank_note),
+        ('내부 방문 화면',destination,'홈 제외 쇼핑라운지 하위 화면 원문 · 조회된 상세 행',destination_note),
         ('화면 유형별 조회',screen_groups,'쇼핑라운지 > 다음 경로 문자열 기준 분류 · 순차 이동 아님',destination_note),
         ('내부 전체 클릭',button_clicks,'쇼핑라운지 실제 이벤트 페이지 · 라벨 원문 · 첫 클릭과 다른 지표',click_note),
         ('클릭 영역',clicks,'쇼핑라운지 내부 클릭의 이벤트 영역·페이지·라벨 원문',click_note),
@@ -3520,7 +3575,7 @@ def main():
     with st.sidebar.expander('관리자용 · GA4 필드 진단',expanded=False):
         st.dataframe(pd.DataFrame([{'필드':k,'API 이름':v or '미등록/미확인'} for k,v in fields.items()]),
                      hide_index=True,use_container_width=True)
-    st.caption('v11.13 · 네이비 인사이트 · 읽기 전용 GA4 Data API · 조회 데이터 10분 캐시 · 확인되지 않은 이벤트 연결/전환율은 계산하지 않습니다. '
+    st.caption('v11.14 · 네이비 인사이트 · 읽기 전용 GA4 Data API · 조회 데이터 10분 캐시 · 확인되지 않은 이벤트 연결/전환율은 계산하지 않습니다. '
                '전체 데이터 표는 **집계 상세 데이터**이며 원본 고객 로그가 아닙니다.')
 
 
