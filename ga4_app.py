@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""쇼핑라운지 GA 탐색 보고서 v11.23 · 네이비 인사이트 UI · C+B 퍼널 · 구매 이벤트 자동 점검 · 7개 메뉴 유지.
+"""쇼핑라운지 GA 탐색 보고서 v11.24 · 네이비 인사이트 UI · C+B 퍼널 · 구매 이벤트 자동 점검 · 7개 메뉴 유지.
 
 Streamlit Secrets:
 [service_account] json = '''서비스 계정 JSON 전체 내용'''
@@ -57,7 +57,7 @@ NAV_CARDS = [
 BLUE, TEAL, ORANGE, LIGHT = "#294A7B", "#A8C2E8", "#D1A063", "#E9EFF7"
 
 st.markdown("""<style>
-/* Shopping Lounge GA4 · Navy Insight (flat minimal redesign, v11.23) */
+/* Shopping Lounge GA4 · Navy Insight (flat minimal redesign, v11.24) */
 :root{
  --forest:#121923;--forest2:#08172F;--green:#294A7B;--green2:#063F9A;
  --mint:#A6C2E8;--mint-soft:#E8EFF8;--line:#E3E6E9;--ink:#171F2C;
@@ -3291,17 +3291,16 @@ def conversion_page(cfg,token,start,end,fields,meta):
 # ─────────────────────────────────────────────────────────────────────────────
 # 종합 현황(표) · 비슷하게 보이는 신규/구매 고객 지표를 명확하게 구분
 #   - KT멤버십 회원가입 이벤트: sign_up (속성 전체; 실제 가입 이벤트인지 검증 필요)
-#   - 쇼핑라운지 최초 이용 / 첫 구매 / 누적 재구매: 과거 사용자별 이력 필요.
-#     GA4 Data API 집계만으로 확인할 수 없으므로 임의 숫자 생성 금지.
+#   - 쇼핑라운지 최초 이용 / 누적 재구매: 과거 사용자별 이력 필요.
+#   - 첫 구매: GA4 속성 최초 구매 중 쇼핑라운지 화면이 확인된 purchase만 집계.
 #   - 일별 구매 전환율: 해당 하루의 방문 -> 구매 고객 퍼널로 계산.
 # ─────────────────────────────────────────────────────────────────────────────
 OVERVIEW_TABLE_COLUMNS = [
     '기간', '방문 고객 수', '세션 수', '세션당 평균 화면 조회수',
     '평균 세션 시간', '이탈률 (%)', '구매 고객 수', '구매 건수',
     '구매 전환율 (%)', '주문금액 (원)',
-    'GA4 첫 구매자 수 (주문완료 화면·참고)',
     'KT멤버십 신규 가입자 수', '쇼핑라운지 최초 이용 고객 수',
-    '쇼핑라운지 첫 구매 고객 수', '쇼핑라운지 재구매 고객 수'
+    '쇼핑라운지 첫 구매 고객 수 (GA4 기준)', '쇼핑라운지 재구매 고객 수'
 ]
 
 
@@ -3432,8 +3431,8 @@ def _table_source_reports(cfg,token,start,end,meta):
     """Fetch four mandatory + up to four optional reports; reuse GA4 10-min cache.
 
     firstTimePurchasers is a GA4 PROPERTY-level first-purchase measure scoped
-    to events on the lounge order-complete screen; it is not proof of a
-    customer's first-ever SHOPPING-LOUNGE order.
+    to purchase events on confirmed lounge screens (all child screens).
+    Missing/other screen names are excluded; not a lifetime lounge cohort.
     """
     visit=['activeUsers','newUsers','sessions','screenPageViews']
     sale=['totalPurchasers','transactions',GROSS_REVENUE]
@@ -3457,8 +3456,11 @@ def _table_source_reports(cfg,token,start,end,meta):
             more=[_ga_frame_or_none(cfg,token,start,end,dd,mm,ff) for dd,mm,ff in ext]
     else:more=[None,None]
     if field_is_available(meta,'firstTimePurchasers'):
-        reference_specs=[([],['firstTimePurchasers'],purchases),
-                         (dates,['firstTimePurchasers'],purchases)]
+        first_purchase_scope=f_and(
+            f_regex('unifiedScreenName',re.escape(LOUNGE_TITLE)+r'(>.*)?'),
+            f_eq('eventName','purchase'))
+        reference_specs=[([],['firstTimePurchasers'],first_purchase_scope),
+                         (dates,['firstTimePurchasers'],first_purchase_scope)]
         reference_requests=[report_payload(start,end,dd,mm,ff,limit=1000)
                             for dd,mm,ff in reference_specs]
         first_buyers=batch_reports(cfg,token,reference_requests)
@@ -3546,20 +3548,21 @@ def build_overview_table(start,end,frames,overall_converted=None,
         bounce=raw('bounceRate',se_source)
         signup=_table_num(signup_all,'totalUsers') if totals else (
             float(day['totalUsers']) if 'totalUsers' in day and pd.notna(day['totalUsers']) else None)
-        first_buyer=_table_num(first_buyer_all,'firstTimePurchasers') if totals else (
+        first_buyer=_table_num(first_buyer_all,'firstTimePurchasers',
+            default=0.0 if first_buyer_all is not None and first_buyer_all.empty
+            and 'firstTimePurchasers' in first_buyer_all.columns else None) if totals else (
             float(day['firstTimePurchasers']) if 'firstTimePurchasers' in day and pd.notna(day['firstTimePurchasers']) else None)
         conversion=overall_converted if totals else (daily_conversion or {}).get(str(day['기간']))
         return {
             '기간':'전체' if totals else str(day['기간']),
             '방문 고객 수':users,
             'KT멤버십 신규 가입자 수':signup,
-            # These need user-level longitudinal history covering the entire
-            # lounge. `newUsers` and `firstTimePurchasers` describe the GA4
-            # property, and must NOT be mislabeled as lounge first activity.
+            # First-use and repeat-purchase cohorts require lifetime history.
+            # First purchase below is explicitly limited to GA4 first buyers
+            # with a confirmed shopping-lounge purchase screen.
             '쇼핑라운지 최초 이용 고객 수':None,
-            '쇼핑라운지 첫 구매 고객 수':None,
+            '쇼핑라운지 첫 구매 고객 수 (GA4 기준)':first_buyer,
             '쇼핑라운지 재구매 고객 수':None,
-            'GA4 첫 구매자 수 (주문완료 화면·참고)':first_buyer,
             '세션 수':sessions,
             '세션당 평균 화면 조회수':_table_div(screens,sessions),
             '평균 세션 시간':_table_duration(duration),
@@ -3579,10 +3582,9 @@ def build_overview_table(start,end,frames,overall_converted=None,
         elif name=='구매 전환율 (%)':
             # A ratio must not be arithmetically averaged across days.
             avg[name]=total[name]
-        elif name in ('쇼핑라운지 최초 이용 고객 수','쇼핑라운지 첫 구매 고객 수',
-                      '쇼핑라운지 재구매 고객 수'):
+        elif name in ('쇼핑라운지 최초 이용 고객 수','쇼핑라운지 재구매 고객 수'):
             avg[name]=None
-        elif name in ('방문 고객 수','구매 고객 수'):
+        elif name in ('방문 고객 수','구매 고객 수','쇼핑라운지 첫 구매 고객 수 (GA4 기준)'):
             avg[name]=(sum(r[name] for r in daily_rows)/day_count
                        if day_count and all(r[name] is not None for r in daily_rows) else None)
         else:
@@ -3652,8 +3654,8 @@ def overview_table_page(cfg,token,start,end,fields,meta):
     with st.expander('지표별 집계 기준 및 데이터 유의사항', expanded=False):
         st.caption('**전체·일평균:** 전체 고객 수는 기간 내 중복 사용자를 제외하여 별도 집계합니다. 일평균 고객 수는 날짜별 평균이며 비율·평균 시간은 전체 기간 값을 사용합니다.')
         st.caption('**신규 가입자:** '+signup_status+' · KT멤버십 전체에서 가입 행동을 기록한 고객 수로, 실제 회원가입 완료 여부가 확인되기 전까지 참고 수치입니다.')
-        st.caption('**GA4 첫 구매자(참고):** GA4 속성 기준 첫 구매자 중 쇼핑라운지 주문완료 화면 조건으로 조회된 고객입니다. 쇼핑라운지 생애 첫 구매 고객과는 다를 수 있습니다.')
-        st.caption('**최초 이용·첫 구매·재구매:** 과거 쇼핑라운지 이용 및 구매 기록이 연결되어야 계산할 수 있습니다. 확인할 수 없는 값은 —로 표시합니다.')
+        st.caption('**첫 구매 고객(GA4 기준):** GA4 최초 구매 고객 중 구매 이벤트의 화면명이 쇼핑라운지로 확인된 고객입니다. 화면명 미확인((not set))과 외부 화면은 제외되어 실제 첫 구매 고객보다 적을 수 있습니다.')
+        st.caption('**최초 이용·재구매:** 과거 쇼핑라운지 이용 및 구매 기록이 연결되어야 계산할 수 있습니다. 확인할 수 없는 값은 —로 표시합니다.')
         st.caption('**구매 전환율:** 전체는 선택 기간에 방문 후 구매한 고객 비율, 일별은 같은 날 방문 후 구매한 고객 비율입니다. 여러 번의 방문을 포함할 수 있습니다. 8일 이상은 일별 계산이 기본으로 꺼지며, 31일 이내 조회 가능합니다.')
         st.caption('**평균 세션 시간·이탈률:** KT멤버십의 다른 화면 이용이 포함될 수 있습니다. —는 확인 불가이며 0이 아닙니다. 다운로드에는 전체 지표가 포함됩니다.')
 
@@ -3780,7 +3782,7 @@ def main():
     with st.sidebar.expander('관리자용 · GA4 필드 진단',expanded=False):
         st.dataframe(pd.DataFrame([{'필드':k,'API 이름':v or '미등록/미확인'} for k,v in fields.items()]),
                      hide_index=True,use_container_width=True)
-    st.caption('v11.23 · GA4 기준 · 다시 조회할 때 최대 10분 전 결과가 표시될 수 있습니다. 개인별 이용 기록은 포함하지 않습니다.')
+    st.caption('v11.24 · GA4 기준 · 다시 조회할 때 최대 10분 전 결과가 표시될 수 있습니다. 개인별 이용 기록은 포함하지 않습니다.')
 
 
 if __name__=='__main__':
