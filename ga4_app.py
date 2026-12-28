@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""쇼핑라운지 GA 탐색 보고서 v11.21 · 네이비 인사이트 UI · C+B 퍼널 · 구매 이벤트 자동 점검 · 7개 메뉴 유지.
+"""쇼핑라운지 GA 탐색 보고서 v11.22 · 네이비 인사이트 UI · C+B 퍼널 · 구매 이벤트 자동 점검 · 7개 메뉴 유지.
 
 Streamlit Secrets:
 [service_account] json = '''서비스 계정 JSON 전체 내용'''
@@ -57,7 +57,7 @@ NAV_CARDS = [
 BLUE, TEAL, ORANGE, LIGHT = "#294A7B", "#A8C2E8", "#D1A063", "#E9EFF7"
 
 st.markdown("""<style>
-/* Shopping Lounge GA4 · Navy Insight (flat minimal redesign, v11.21) */
+/* Shopping Lounge GA4 · Navy Insight (flat minimal redesign, v11.22) */
 :root{
  --forest:#121923;--forest2:#08172F;--green:#294A7B;--green2:#063F9A;
  --mint:#A6C2E8;--mint-soft:#E8EFF8;--line:#E3E6E9;--ink:#171F2C;
@@ -1344,8 +1344,8 @@ def nice_table(df):
 def scoped_raw_report(title, df, key, source='', note='', max_height=350):
     """Always-visible table at the *bottom* of the current menu.
 
-    dataframe search/filter is applied to display AND downloads; a clear count
-    is always shown.  No hard-coded head(10) in raw rows.
+    Both display and downloads include every returned row after private-field
+    removal. A clear count is shown; no search filter or hard-coded row slice.
     """
     st.markdown('**'+title+'**')
     if source: st.caption('집계 기준 · '+source)
@@ -1360,10 +1360,6 @@ def scoped_raw_report(title, df, key, source='', note='', max_height=350):
     for col in list(clean.columns):
         if str(col).lower() in ('private_key','client_secret','user_id','user_pseudo_id'):
             clean=clean.drop(columns=[col])
-    term=st.text_input(f'{title} 내 검색',key=f'raw_filter_{key}',placeholder='상품명·기획전·쿠폰명 등 검색 (선택)')
-    if term.strip():
-        mask=clean.astype(str).apply(lambda column:column.str.contains(re.escape(term.strip()),case=False,na=False)).any(axis=1)
-        clean=clean[mask]
     st.caption(f'표시된 상세 행 **{len(clean):,}개** / 조회된 전체 행 **{len(df):,}개**'
                +(' · '+note if note else ''))
     show_dataframe(clean, hide_index=True, use_container_width=True,
@@ -1692,7 +1688,6 @@ def full_data_tabs(entries,start,end,key,show_header=True):
     if show_header:
         st.divider()
         st.markdown('### 전체 상세 데이터')
-    st.caption('선택 기간의 집계 데이터를 확인하고 엑셀로 다운로드할 수 있습니다. 개인별 이용 기록은 포함하지 않습니다.')
     if not entries:
         st.info('조회된 상세표가 없습니다.');return
     names=[str(x[0]) for x in entries]
@@ -3792,7 +3787,7 @@ def main():
     with st.sidebar.expander('관리자용 · GA4 필드 진단',expanded=False):
         st.dataframe(pd.DataFrame([{'필드':k,'API 이름':v or '미등록/미확인'} for k,v in fields.items()]),
                      hide_index=True,use_container_width=True)
-    st.caption('v11.21 · GA4 기준 · 다시 조회할 때 최대 10분 전 결과가 표시될 수 있습니다. 개인별 이용 기록은 포함하지 않습니다.')
+    st.caption('v11.22 · GA4 기준 · 다시 조회할 때 최대 10분 전 결과가 표시될 수 있습니다. 개인별 이용 기록은 포함하지 않습니다.')
 
 
 if __name__=='__main__':
