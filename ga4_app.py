@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""쇼핑라운지 GA 탐색 보고서 v11.19 · 네이비 인사이트 UI · C+B 퍼널 · 구매 이벤트 자동 점검 · 7개 메뉴 유지.
+"""쇼핑라운지 GA 탐색 보고서 v11.20 · 네이비 인사이트 UI · C+B 퍼널 · 구매 이벤트 자동 점검 · 7개 메뉴 유지.
 
 Streamlit Secrets:
 [service_account] json = '''서비스 계정 JSON 전체 내용'''
@@ -57,7 +57,7 @@ NAV_CARDS = [
 BLUE, TEAL, ORANGE, LIGHT = "#294A7B", "#A8C2E8", "#D1A063", "#E9EFF7"
 
 st.markdown("""<style>
-/* Shopping Lounge GA4 · Navy Insight (flat minimal redesign, v11.19) */
+/* Shopping Lounge GA4 · Navy Insight (flat minimal redesign, v11.20) */
 :root{
  --forest:#121923;--forest2:#08172F;--green:#294A7B;--green2:#063F9A;
  --mint:#A6C2E8;--mint-soft:#E8EFF8;--line:#E3E6E9;--ink:#171F2C;
@@ -247,6 +247,17 @@ section[data-testid="stSidebar"] [data-testid="stExpander"] summary{color:#D7E3F
  display:flex;align-items:center;gap:6px;margin:0 0 9px}
 .ga-panel-caption{font-size:.68rem;color:#848C96;margin-top:2px}
 .ga-panel-section{font-size:.73rem;color:#717C8A;margin:-2px 0 5px}
+
+/* Overview profile distributions: labels beside data, no detached legend. */
+.ga-profile-bars{display:flex;flex-direction:column;gap:6px;min-height:237px;justify-content:center;padding:4px 0;box-sizing:border-box}
+.ga-profile-bar-row{display:grid;grid-template-columns:minmax(58px,26%) minmax(0,1fr) 53px;gap:7px;align-items:center;min-height:20px}
+.ga-profile-bar-name{font-size:.77rem;color:#526681;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ga-profile-bar-track{height:15px;border-radius:4px;background:#E6ECF4;overflow:hidden}
+.ga-profile-bar-fill{background:#7192BC;border-radius:4px;height:100%}
+.ga-profile-bar-value{font-size:.78rem;font-weight:750;color:#284365;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ga-profile-bar-primary .ga-profile-bar-fill{background:#203D65}
+.ga-profile-bar-primary .ga-profile-bar-name,.ga-profile-bar-primary .ga-profile-bar-value{font-weight:850;color:#172E50}
+
 .ga-donut-label{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:7px 0;
  color:#444E5E;font-size:.74rem}
 .ga-donut-label strong{font-size:.83rem;color:#1C2739}
@@ -2356,25 +2367,63 @@ def _home_age(age):
     st.caption('공개 가능한 연령 정보가 없습니다.')
 
 
+def _overview_share_rows(rows):
+    """Normalize the same public categories as the previous overview."""
+    valid=[]
+    for key,value in rows or []:
+        n=pd.to_numeric(value,errors='coerce')
+        if pd.notna(n) and 0<float(n)<float('inf'):
+            valid.append((str(key),float(n)))
+    total=sum(n for _,n in valid)
+    return sorted([(k,100*n/total) for k,n in valid],key=lambda x:-x[1]) if total>0 else []
+
+
+def _overview_share_label(rate):
+    if 0<rate<0.05:return '<0.1%'
+    return f'{rate:.1f}%'
+
+
 def _overview_donut(title,center,rows,note):
-    """One uniformly sized donut and compact legend for each customer group."""
+    """Direct labels in the donut; very small slices have outside labels."""
     st.markdown(f'<div class="ga-panel-heading">{html.escape(title)}</div>',unsafe_allow_html=True)
-    rows=[(str(k),float(v)) for k,v in (rows or []) if pd.notna(v) and float(v)>0]
-    if not rows:
+    rates=_overview_share_rows(rows)
+    if not rates:
         st.caption('선택 기간에 표시할 고객 정보가 없습니다.');return
-    names,values=map(list,zip(*rows))
-    total=sum(values)
-    colors=['#172E50','#466A9D','#7295C2','#A8C2E8','#C0CFE4','#D8E4F3','#E5E9EF']
-    palette=[colors[i%len(colors)] for i in range(len(names))]
-    fig=go.Figure(go.Pie(labels=names,values=values,hole=.68,sort=False,textinfo='none',
-        marker=dict(colors=palette,line=dict(color='#FFF',width=2)),
-        hovertemplate='%{label}<br>%{percent:.1%}<extra></extra>'))
-    fig.update_layout(height=170,margin=dict(l=0,r=0,t=0,b=0),showlegend=False,
-        paper_bgcolor='rgba(0,0,0,0)',annotations=[dict(text='쇼핑라운지<br>'+center,x=.5,y=.5,showarrow=False,font=dict(color='#465772',size=11))])
-    st.plotly_chart(fig,use_container_width=True,config={'displayModeBar':False},key='home17_donut_'+title)
-    st.markdown(''.join(f'<div class="ga-donut-label" style="margin:2px 0"><span><i class="ga-dot" style="background:{color}"></i>{html.escape(name)}</span><strong>{100*value/total:.1f}%</strong></div>' for name,value,color in zip(names,values,palette)),unsafe_allow_html=True)
+    names,values=map(list,zip(*rates))
+    labels=[_overview_share_label(v) for v in values]
+    colors=['#203D65','#5276A6']
+    fig=go.Figure(go.Pie(labels=names,values=values,hole=.53,sort=False,
+        rotation=0,direction='clockwise',
+        text=[html.escape(k)+'<br>'+html.escape(p) for k,p in zip(names,labels)],
+        textinfo='text',textposition=['inside' if v>=17 else 'outside' for v in values],
+        insidetextorientation='horizontal',insidetextfont=dict(color='#FFFFFF',size=13),
+        outsidetextfont=dict(color='#294A7B',size=11),
+        marker=dict(colors=colors[:len(names)],line=dict(color='#FFFFFF',width=2)),
+        hovertemplate='%{label}<br>%{customdata}<extra></extra>',customdata=labels))
+    fig.update_layout(height=237,margin=dict(l=14,r=14,t=14,b=14),showlegend=False,
+        paper_bgcolor='rgba(0,0,0,0)',plot_bgcolor='rgba(0,0,0,0)',
+        font=dict(family='Arial, sans-serif',color='#294A7B'))
+    st.plotly_chart(fig,use_container_width=True,config={'displayModeBar':False},key='home20_donut_'+title)
     st.caption(note)
 
+
+def _overview_profile_bars(title,rows,note):
+    """Direct category labels and percentages; no detached legend."""
+    st.markdown(f'<div class="ga-panel-heading">{html.escape(title)}</div>',unsafe_allow_html=True)
+    rates=_overview_share_rows(rows)
+    if not rates:
+        st.caption(note or '선택 기간에 표시할 고객 정보가 없습니다.');return
+    markup=[]
+    for i,(name,rate) in enumerate(rates):
+        label=html.escape(_overview_share_label(rate))
+        name=html.escape(name,quote=True)
+        primary=' ga-profile-bar-primary' if i==0 else ''
+        markup.append(f'<div class="ga-profile-bar-row{primary}" title="{name} · {label}">'
+            f'<span class="ga-profile-bar-name">{name}</span>'
+            f'<div class="ga-profile-bar-track"><div class="ga-profile-bar-fill" style="width:{rate:.5f}%"></div></div>'
+            f'<span class="ga-profile-bar-value">{label}</span></div>')
+    st.markdown('<div class="ga-profile-bars">'+''.join(markup)+'</div>',unsafe_allow_html=True)
+    st.caption(note)
 
 def _overview_age_rows(age):
     if age is None or age.empty:return [],'연령 정보 확인 필요'
@@ -2544,16 +2593,16 @@ def main_page(cfg,token,start,end,fields,meta):
     if grades is not None and not grades.empty:
         grade_rows=[(str(k),float(n)) for k,n in zip(grades['멤버십 등급'],grades['활성 사용자']) if pd.notna(n) and float(n)>=10 and str(k).strip().casefold() not in MISSING and not empty_label(str(k).strip())]
     st.divider()
+    heading('방문 고객 특성','쇼핑라운지 이용 활성 사용자 기준 · 구매 고객만을 집계한 것이 아닙니다.')
     a,b,c,d=st.columns(4,gap='medium')
     with a:_overview_donut('기기별 비중','기기별 고객 비중',list((os_rows or {}).items()),'Android·iOS 고객 기준 · 중복 가능')
     with b:_overview_donut('성별 비중','성별 고객 비중',list((gender_rows or {}).items()),str(gender_source or '성별 정보 확인 필요')+' · 미확인 제외')
-    with c:_overview_donut('연령별 비중','연령별 고객 비중',age_rows,age_note)
+    with c:_overview_profile_bars('연령별 비중',age_rows,age_note)
     with d:
         if grade_rows:
-            _overview_donut('등급별 비중','등급별 고객 비중',grade_rows,grade_note+' · 공개 등급 합계 대비 비중')
+            _overview_profile_bars('등급별 비중',grade_rows,grade_note+' · 공개 등급 합계 대비 비중')
         else:
-            st.markdown('<div class="ga-panel-heading">등급별 비중</div>',unsafe_allow_html=True)
-            st.caption(grade_note if grades is None else '공개 가능한 등급별 고객이 없습니다. 10명 미만 및 미확인 등급은 제외합니다.')
+            _overview_profile_bars('등급별 비중',[],grade_note if grades is None else '공개 가능한 등급별 고객이 없습니다. 10명 미만 및 미확인 등급은 제외합니다.')
 
     popular=screen[screen['페이지 유형']=='상품 상세'].copy() if screen is not None and not screen.empty else None
     promo=screen[screen['페이지 유형']=='기획전'].copy() if screen is not None and not screen.empty else None
@@ -3701,7 +3750,7 @@ def main():
     with st.sidebar.expander('관리자용 · GA4 필드 진단',expanded=False):
         st.dataframe(pd.DataFrame([{'필드':k,'API 이름':v or '미등록/미확인'} for k,v in fields.items()]),
                      hide_index=True,use_container_width=True)
-    st.caption('v11.19 · GA4 기준 · 다시 조회할 때 최대 10분 전 결과가 표시될 수 있습니다. 개인별 이용 기록은 포함하지 않습니다.')
+    st.caption('v11.20 · GA4 기준 · 다시 조회할 때 최대 10분 전 결과가 표시될 수 있습니다. 개인별 이용 기록은 포함하지 않습니다.')
 
 
 if __name__=='__main__':
