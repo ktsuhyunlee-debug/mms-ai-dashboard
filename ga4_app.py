@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""쇼핑라운지 GA 탐색 보고서 v11.22 · 네이비 인사이트 UI · C+B 퍼널 · 구매 이벤트 자동 점검 · 7개 메뉴 유지.
+"""쇼핑라운지 GA 탐색 보고서 v11.23 · 네이비 인사이트 UI · C+B 퍼널 · 구매 이벤트 자동 점검 · 7개 메뉴 유지.
 
 Streamlit Secrets:
 [service_account] json = '''서비스 계정 JSON 전체 내용'''
@@ -57,7 +57,7 @@ NAV_CARDS = [
 BLUE, TEAL, ORANGE, LIGHT = "#294A7B", "#A8C2E8", "#D1A063", "#E9EFF7"
 
 st.markdown("""<style>
-/* Shopping Lounge GA4 · Navy Insight (flat minimal redesign, v11.22) */
+/* Shopping Lounge GA4 · Navy Insight (flat minimal redesign, v11.23) */
 :root{
  --forest:#121923;--forest2:#08172F;--green:#294A7B;--green2:#063F9A;
  --mint:#A6C2E8;--mint-soft:#E8EFF8;--line:#E3E6E9;--ink:#171F2C;
@@ -3296,12 +3296,12 @@ def conversion_page(cfg,token,start,end,fields,meta):
 #   - 일별 구매 전환율: 해당 하루의 방문 -> 구매 고객 퍼널로 계산.
 # ─────────────────────────────────────────────────────────────────────────────
 OVERVIEW_TABLE_COLUMNS = [
-    '기간', '방문 고객 수', 'KT멤버십 신규 가입자 수',
-    '쇼핑라운지 최초 이용 고객 수', '쇼핑라운지 첫 구매 고객 수',
-    '쇼핑라운지 재구매 고객 수', 'GA4 첫 구매자 수 (주문완료 화면·참고)',
-    '세션 수', '세션당 평균 화면 조회수',
+    '기간', '방문 고객 수', '세션 수', '세션당 평균 화면 조회수',
     '평균 세션 시간', '이탈률 (%)', '구매 고객 수', '구매 건수',
-    '구매 전환율 (%)', '주문금액 (원)'
+    '구매 전환율 (%)', '주문금액 (원)',
+    'GA4 첫 구매자 수 (주문완료 화면·참고)',
+    'KT멤버십 신규 가입자 수', '쇼핑라운지 최초 이용 고객 수',
+    '쇼핑라운지 첫 구매 고객 수', '쇼핑라운지 재구매 고객 수'
 ]
 
 
@@ -3603,9 +3603,6 @@ def _table_styler(df):
 
 
 def overview_table_page(cfg,token,start,end,fields,meta):
-    st.subheader('종합 현황 · 실적표')
-    st.caption('전체 실적 → 일평균 → 최신 날짜순으로 표시합니다. 방문·가입·첫 이용·첫 구매를 각각 구분합니다.')
-    st.info('쇼핑라운지 이용·구매와 KT멤버십 전체 회원가입은 집계 범위가 다릅니다. 가입 수는 실제 회원가입 완료로 확인되기 전까지 참고 수치입니다.')
     frames=_table_source_reports(cfg,token,start,end,meta)
     if frames[0] is None or frames[1] is None:
         st.error('쇼핑라운지 방문 실적을 가져오지 못했습니다. 조회되지 않은 값은 0으로 표시하지 않습니다.')
@@ -3617,11 +3614,12 @@ def overview_table_page(cfg,token,start,end,fields,meta):
     conversion=100*linked[1]/linked[0] if linked and linked[0]>0 else None
     days=pd.date_range(start,end,freq='D').strftime('%Y-%m-%d').tolist()
     daily_rates={}
-    with st.expander('일별 구매 전환율 조회 안내',expanded=False):
-        st.write('날짜별로 쇼핑라운지에 방문해 같은 날 구매까지 이어진 고객의 비율입니다.')
-        st.write('같은 날 방문과 구매를 연결한 고객 기준이며, 여러 번 방문했을 수도 있습니다. 날짜별로 조회하므로 계산에 시간이 걸릴 수 있습니다.')
-    calculate=st.toggle('일별 구매 전환율 계산',value=len(days)<=7,key='ga105_daily_conversion',
-                        help='날짜별 방문 후 구매 고객 비율을 조회합니다. 끄면 더 빠르게 볼 수 있습니다.')
+    controls,conversion_control=st.columns([2.5,1],gap='small')
+    with controls:
+        visible=st.radio('실적표 표시 범위',['전체 지표','이용 지표','구매 지표'],horizontal=True,key='ga112_table_view',label_visibility='collapsed')
+    with conversion_control:
+        calculate=st.toggle('일별 구매 전환율',value=len(days)<=7,key='ga105_daily_conversion',
+                        help='같은 날 방문 후 구매한 고객 비율입니다. 8일 이상은 기본으로 꺼지며, 31일 이내 조회할 수 있습니다.')
     if calculate and len(days)<=31:
         with st.spinner('일별 구매 전환율을 계산하고 있습니다...'):
             daily_rates=cached_daily_funnel_rates(
@@ -3629,28 +3627,15 @@ def overview_table_page(cfg,token,start,end,fields,meta):
                 tuple(days),fields.get('page1'),token)
     elif len(days)>31 and calculate:
         st.warning('일별 전환율은 31일 이내의 기간에서 조회할 수 있습니다. 전체 기간 전환율은 표시됩니다.')
-    if not calculate and len(days)>7:
-        st.caption('8일 이상 조회하면 속도를 위해 일별 전환율 계산이 기본으로 꺼집니다. 필요할 때 켜서 확인해 주세요.')
     data=build_overview_table(start,end,frames,overall_converted=conversion,
         signup_frames=(signup_total,signup_daily),daily_conversion=daily_rates)
-    with st.expander('지표별 집계 기준 및 데이터 제한', expanded=False):
-        st.caption('**회원가입 이벤트:** '+signup_status+' · 가입 행동을 기록한 고객 수 기준입니다.')
-        if signup_total is not None:
-            st.warning('현재 회원가입 수는 KT멤버십 전체에서 기록된 가입 행동입니다. 실제 가입 완료로 확인되기 전까지 참고 수치로 사용해 주세요.')
-        st.caption('**GA4 첫 구매자(참고):** KT멤버십 전체에서 첫 구매를 했으며 쇼핑라운지 주문완료 기록이 있는 고객입니다. 쇼핑라운지에서 생애 처음 구매한 고객과는 다를 수 있습니다. 확인할 수 없는 값은 —로 표시합니다.')
-        st.caption('**최초 이용·첫 구매·재구매:** 과거 쇼핑라운지 이용 및 구매 기록이 연결되어야 계산할 수 있습니다. 현재 확인할 수 없어 —로 표시합니다.')
-        st.caption('**구매 전환율:** 전체는 선택 기간에 방문 후 구매한 고객 비율, 일별은 같은 날 방문 후 구매한 고객 비율입니다. 여러 번의 방문을 포함할 수 있습니다. 일평균 행에는 전체 기간 전환율을 표시합니다.')
-    st.caption('단위: 명·건·원·% · 표를 좌우로 이동해 더 많은 지표를 확인할 수 있습니다.')
-    visible=st.radio('실적표 표시 범위',['전체 지표','이용 지표','구매 지표'],horizontal=True,key='ga112_table_view')
     display=data
     if visible!='전체 지표':
         purchase_terms=('구매','주문','거래','객단가','전환')
         cols=[c for c in data.columns if c=='기간' or (any(t in c for t in purchase_terms)==(visible=='구매 지표'))]
         display=data[cols]
-    st.caption('다운로드 파일에는 전체 지표가 포함됩니다.')
     st.dataframe(_table_styler(display),hide_index=True,use_container_width=True,
                  height=min(830,max(340,34*(len(data)+1))))
-    st.caption('전체 고객 수는 같은 고객의 중복 방문을 제외해 따로 집계합니다. 일평균 고객 수는 날짜별 평균입니다. 평균 이용 시간과 이탈률에는 KT멤버십의 다른 화면 이용이 포함될 수 있습니다.')
     a,b=st.columns(2)
     with a:
         st.download_button('전체 실적표 엑셀 다운로드',excel_bytes(data),
@@ -3664,6 +3649,13 @@ def overview_table_page(cfg,token,start,end,fields,meta):
         st.download_button('전체 실적표 CSV 다운로드',export.to_csv(index=False).encode('utf-8-sig'),
             file_name=f'쇼핑라운지_종합현황표_{start}_{end}.csv',
             mime='text/csv',use_container_width=True,key='ga105_table_csv')
+    with st.expander('지표별 집계 기준 및 데이터 유의사항', expanded=False):
+        st.caption('**전체·일평균:** 전체 고객 수는 기간 내 중복 사용자를 제외하여 별도 집계합니다. 일평균 고객 수는 날짜별 평균이며 비율·평균 시간은 전체 기간 값을 사용합니다.')
+        st.caption('**신규 가입자:** '+signup_status+' · KT멤버십 전체에서 가입 행동을 기록한 고객 수로, 실제 회원가입 완료 여부가 확인되기 전까지 참고 수치입니다.')
+        st.caption('**GA4 첫 구매자(참고):** GA4 속성 기준 첫 구매자 중 쇼핑라운지 주문완료 화면 조건으로 조회된 고객입니다. 쇼핑라운지 생애 첫 구매 고객과는 다를 수 있습니다.')
+        st.caption('**최초 이용·첫 구매·재구매:** 과거 쇼핑라운지 이용 및 구매 기록이 연결되어야 계산할 수 있습니다. 확인할 수 없는 값은 —로 표시합니다.')
+        st.caption('**구매 전환율:** 전체는 선택 기간에 방문 후 구매한 고객 비율, 일별은 같은 날 방문 후 구매한 고객 비율입니다. 여러 번의 방문을 포함할 수 있습니다. 8일 이상은 일별 계산이 기본으로 꺼지며, 31일 이내 조회 가능합니다.')
+        st.caption('**평균 세션 시간·이탈률:** KT멤버십의 다른 화면 이용이 포함될 수 있습니다. —는 확인 불가이며 0이 아닙니다. 다운로드에는 전체 지표가 포함됩니다.')
 
 
 def choose_nav_page(menu):
@@ -3771,11 +3763,12 @@ def main():
     start,end=choose_dates()
     if st.session_state.pop('ga_refresh_notice',False):
         st.toast('선택 기간 데이터를 새로 조회합니다.')
-    with st.expander('지표 읽는 방법 · 데이터 유의사항', expanded=False):
-        st.markdown('**방문 고객:** 쇼핑라운지에서 활동한 고객 · **구매:** 주문완료 화면에 기록된 구매')
-        st.markdown('**구매 전환율:** 선택 기간에 방문 후 구매까지 이어진 고객의 비율. 여러 번의 방문에 걸쳐 구매했을 수 있습니다.')
-        st.markdown('**— / 조회 불가:** 기록이 없거나 데이터를 확인할 수 없는 값으로, 실적이 0이라는 뜻은 아닙니다.')
-        st.caption('전체 고객 수는 같은 고객의 중복 방문을 제외합니다. 앱 신규 이용과 회원가입은 서로 다른 지표입니다. 최신 실적은 늦게 반영될 수 있습니다.')
+    if chosen!=MENUS[1]:
+        with st.expander('지표 읽는 방법 · 데이터 유의사항', expanded=False):
+            st.markdown('**방문 고객:** 쇼핑라운지에서 활동한 고객 · **구매:** 주문완료 화면에 기록된 구매')
+            st.markdown('**구매 전환율:** 선택 기간에 방문 후 구매까지 이어진 고객의 비율. 여러 번의 방문에 걸쳐 구매했을 수 있습니다.')
+            st.markdown('**— / 조회 불가:** 기록이 없거나 데이터를 확인할 수 없는 값으로, 실적이 0이라는 뜻은 아닙니다.')
+            st.caption('전체 고객 수는 같은 고객의 중복 방문을 제외합니다. 앱 신규 이용과 회원가입은 서로 다른 지표입니다. 최신 실적은 늦게 반영될 수 있습니다.')
     try:
         meta=metadata(cfg,token)
     except GAError as e:
@@ -3787,7 +3780,7 @@ def main():
     with st.sidebar.expander('관리자용 · GA4 필드 진단',expanded=False):
         st.dataframe(pd.DataFrame([{'필드':k,'API 이름':v or '미등록/미확인'} for k,v in fields.items()]),
                      hide_index=True,use_container_width=True)
-    st.caption('v11.22 · GA4 기준 · 다시 조회할 때 최대 10분 전 결과가 표시될 수 있습니다. 개인별 이용 기록은 포함하지 않습니다.')
+    st.caption('v11.23 · GA4 기준 · 다시 조회할 때 최대 10분 전 결과가 표시될 수 있습니다. 개인별 이용 기록은 포함하지 않습니다.')
 
 
 if __name__=='__main__':
