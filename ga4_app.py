@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""쇼핑라운지 GA 탐색 보고서 v11.10 · 네이비 인사이트 UI · C+B 퍼널 · 구매 이벤트 자동 점검 · 7개 메뉴 유지.
+"""쇼핑라운지 GA 탐색 보고서 v11.12 · 네이비 인사이트 UI · C+B 퍼널 · 구매 이벤트 자동 점검 · 7개 메뉴 유지.
 
 Streamlit Secrets:
 [service_account] json = '''서비스 계정 JSON 전체 내용'''
@@ -55,7 +55,7 @@ NAV_CARDS = [
 BLUE, TEAL, ORANGE, LIGHT = "#294A7B", "#A8C2E8", "#D1A063", "#E9EFF7"
 
 st.markdown("""<style>
-/* Shopping Lounge GA4 · Navy Insight (flat minimal redesign, v11.10) */
+/* Shopping Lounge GA4 · Navy Insight (flat minimal redesign, v11.12) */
 :root{
  --forest:#121923;--forest2:#08172F;--green:#294A7B;--green2:#063F9A;
  --mint:#A6C2E8;--mint-soft:#E8EFF8;--line:#E3E6E9;--ink:#171F2C;
@@ -355,7 +355,14 @@ def config():
             return None
         return {"property": str(ga4.get("property_id", DEFAULT_PROPERTY)),
                 "title": str(ga4.get("page_keyword", LOUNGE_TITLE)),
-                "service_account_info": info}
+                "service_account_info": info,
+                "first_click": {
+                    "event": ga4.get("first_click_event", ""),
+                    "flag_field": ga4.get("first_click_flag_field", ""),
+                    "flag_value": ga4.get("first_click_flag_value", ""),
+                    "verified_per_visit": ga4.get("first_click_verified_per_visit", False),
+                    "home_pages": ga4.get("first_click_home_pages", []),
+                }}
     except (KeyError, FileNotFoundError, TypeError, ValueError):
         return None
 
@@ -1866,7 +1873,7 @@ def _ga_top_product_panel(rank):
     st.caption('조회수 순위이며 상품별 쇼핑라운지 구매금액 순위가 아닙니다.')
 
 
-def _home_rank(title, rows, note, unit=''):
+def _home_rank(title, rows, note, unit='', share_total=None):
     heading(title)
     if not rows:
         st.caption('조회 가능한 데이터가 없습니다.')
@@ -1875,7 +1882,9 @@ def _home_rank(title, rows, note, unit=''):
         markup=[]
         for i,(name,value) in enumerate(rows,1):
             name=html.escape(str(name),quote=True)
-            markup.append(f'<div class="ga-rank-row"><span class="ga-rank-number">{i}</span><span class="ga-rank-title" title="{name}">{name}</span><div class="ga-rank-bar"><div class="ga-rank-fill" style="width:{value/largest*100:.2f}%"></div></div><span class="ga-rank-value">{value:,.0f}{unit}</span></div>')
+            share=f'<small style="display:block;color:#62748C;font-weight:600">{value/share_total*100:.1f}%</small>' if share_total and share_total>0 else ''
+            # Preserve the existing row layout; put the percentage beside the count.
+            markup.append(f'<div class="ga-rank-row"><span class="ga-rank-number">{i}</span><span class="ga-rank-title" title="{name}">{name}</span><div class="ga-rank-bar"><div class="ga-rank-fill" style="width:{value/largest*100:.2f}%"></div></div><span class="ga-rank-value">{value:,.0f}{unit}{share}</span></div>')
         st.markdown(''.join(markup),unsafe_allow_html=True)
     st.caption(note)
 
@@ -1888,16 +1897,216 @@ def _home_rows(df, label, metric, n=5):
     return [(str(k),float(v)) for k,v in d.groupby(label)[metric].sum().sort_values(ascending=False).head(n).items()]
 
 
-def _home_entry_clicks(cfg,token,start,end,meta,fields):
+def _home_click_text(value):
+    """Normalize only a comparison copy; keep the reported dimension unchanged."""
+    value=str(value).strip()
+    return '' if value.lower() in ('','(not set)','(other)','(unknown)','unknown','none','nan','(data not available)') else value
+
+
+def _home_click_location(value):
+    """Classify explicit source screen paths, never a destination label."""
+    value=_home_click_text(value)
+    if not value:return '미확인'
+    value=re.sub(r'\s*([>＞/|·:_-])\s*',r'\1',value)
+    lounge=r'(?:쇼핑\s*라운지|shopping\s*[-_]?\s*lounge)'
+    kt=r'KT\s*멤버십'
+    # Accept the lounge root or its descendants, not a mere mention elsewhere.
+    if re.match(r'^(?:'+kt+r'[>＞/|·:_-])?'+lounge+r'(?:$|[>＞/|·:_\s-])',value,re.I):
+        return '쇼핑라운지'
+    if re.match(r'^'+kt+r'(?:$|[>＞/|·:_\s-])',value,re.I):
+        # A lounge mention in a nonstandard path is ambiguous, not an external screen.
+        return '미확인' if re.search(lounge,value,re.I) else 'KT멤버십 외부'
+    return '미확인'
+
+
+def _home_click_classify(row):
+    page=_home_click_location(row['이벤트 페이지 원문'])
+    screen=_home_click_location(row['GA 화면 이름 원문'])
+    label=_home_click_text(row['이벤트 라벨 원문'])
+    area=_home_click_text(row['이벤트 영역 원문'])
+    # User-confirmed KT membership-only control; never infer entry from it.
+    # Area and label can be recorded in separate parameters (하단 + 바코드).
+    control=re.sub(r'\s+','',area+' '+label).lower()
+    barcode=bool(re.search(r'(?:하단|바텀|bottom|footer).*?(?:바코드|barcode)|(?:바코드|barcode).*?(?:하단|바텀|bottom|footer)',control)) or label.lower() in ('바코드','barcode')
+    target=bool(re.search(r'쇼핑\s*라운지|shopping\s*[-_]?\s*lounge',label,re.I))
+    if not label:return '제외','이벤트 라벨 미확인'
+    if barcode:return '제외','KT멤버십 전용 하단 바코드'
+    if page=='미확인':return '제외','실제 클릭 발생 이벤트 페이지 미확인'
+    if screen!='미확인' and screen!=page:
+        return '제외','이벤트 페이지와 GA 화면 이름 불일치'
+    if page=='쇼핑라운지':
+        return '내부 클릭','이벤트 페이지에서 쇼핑라운지 확인'
+    if target:
+        return '진입 버튼 후보','KT멤버십 외부 이벤트 페이지 + 쇼핑라운지 명시 라벨'
+    return '제외','쇼핑라운지 진입 대상 미확인'
+
+
+def _home_click_reports(cfg,token,start,end,meta,fields):
+    """Home only: separate click origins using event-scoped page and raw label.
+    A screen title alone cannot prove where a click occurred. Unknown/conflicting
+    sources remain in the diagnostics table and never enter either ranking.
+    """
     page=fields.get('evt_page');label=fields.get('evt_label');area=fields.get('evt_area')
-    if not page or not label:return None
-    dims=list(dict.fromkeys([page,label]+([area] if area else [])))
-    filt=f_and(f_eq('eventName','click_event'),f_not(shop_filter()),f_contains('unifiedScreenName','KT멤버십'),f_contains(label,'쇼핑라운지'))
-    d=optional_report(cfg,token,start,end,meta,list(dict.fromkeys(['unifiedScreenName']+dims)),['eventCount'],filt,limit=1000,sort='eventCount')
-    if d is None or d.empty:return None
-    d=d[~d[page].astype(str).map(empty_label)].copy()
-    d['진입 버튼 후보']=d[list(dict.fromkeys(['unifiedScreenName']+([area] if area else [])+[label]))].apply(lambda r:' · '.join(str(v) for v in r if not empty_label(v)),axis=1)
-    return d.rename(columns={'eventCount':'클릭 수'})
+    if (not page or not label or not page.startswith('customEvent:') or
+        not label.startswith('customEvent:') or page==label or
+        not field_is_available(meta,page,label,'unifiedScreenName','eventCount')):
+        return None,None,None,'이벤트 범위 페이지·라벨 측정기준 확인 필요'
+    if not area or area in (page,label) or not area.startswith('customEvent:') or not field_is_available(meta,area):
+        area=None
+    dimensions=['unifiedScreenName',page,label]+([area] if area else [])
+    target_regex=r'.*(쇼핑\s*라운지|shopping\s*[-_]?\s*lounge).*'
+    # Query both possible origins, including suspicious screen/page mismatches,
+    # then classify the actual event-page values locally. No session-channel filter.
+    candidates={'orGroup':{'expressions':[
+        f_regex(page,target_regex),
+        f_regex('unifiedScreenName',target_regex),
+        f_and(f_regex(label,target_regex),{'orGroup':{'expressions':[
+            f_contains(page,'KT멤버십'),f_contains('unifiedScreenName','KT멤버십')]}})
+    ]}}
+    filt=f_and(f_eq('eventName','click_event'),candidates)
+    metrics=['eventCount']+(['activeUsers'] if field_is_available(meta,'activeUsers') else [])
+    d,raw=safe_query(cfg,token,start,end,dimensions,metrics,filt,limit=20000,sort='eventCount',show_error=False)
+    if d is None and len(metrics)>1:
+        d,raw=safe_query(cfg,token,start,end,dimensions,['eventCount'],filt,limit=20000,sort='eventCount',show_error=False)
+    if d is None:return None,None,None,'GA4 클릭 측정기준 조합 조회 불가'
+    d=d.rename(columns={'unifiedScreenName':'GA 화면 이름 원문',page:'이벤트 페이지 원문',
+                        label:'이벤트 라벨 원문','eventCount':'클릭 수','activeUsers':'클릭 고객 수',
+                        **({area:'이벤트 영역 원문'} if area else {})})
+    if not area:d['이벤트 영역 원문']=''
+    # Preserve original label, page and area text (including its punctuation).
+    if not d.empty:
+        classification=d.apply(_home_click_classify,axis=1)
+        d['클릭 구분']=[v[0] for v in classification]
+        d['판정 근거']=[v[1] for v in classification]
+    else:
+        d['클릭 구분']=pd.Series(dtype='object')
+        d['판정 근거']=pd.Series(dtype='object')
+    d=d[['클릭 구분','판정 근거','이벤트 라벨 원문','이벤트 페이지 원문','GA 화면 이름 원문',
+         '이벤트 영역 원문','클릭 수']+(['클릭 고객 수'] if '클릭 고객 수' in d else [])]
+    entry=d[d['클릭 구분']=='진입 버튼 후보'].copy()
+    internal=d[d['클릭 구분']=='내부 클릭'].copy()
+    excluded=d[d['클릭 구분']=='제외'].copy()
+    metadata=(raw or {}).get('metadata',{})
+    count=int((raw or {}).get('rowCount',len(d)) or 0)
+    notes=[]
+    if count>len(d):notes.append(f'GA4 조회 행 제한 ({len(d):,}/{count:,}) · 순위 미표시')
+    if metadata.get('dataLossFromOtherRow'):notes.append('GA4 (other) 행 병합 · 확인 가능한 라벨 기준')
+    if metadata.get('subjectToThresholding'):notes.append('GA4 개인정보 보호 임계값 적용')
+    if not area:notes.append('이벤트 영역 측정기준 미확인')
+    note=' · '.join(notes)
+    # Limit is not a top-N by label: when truncated, do not show a false rank.
+    for result in (entry,internal,excluded):
+        result.attrs['rank_incomplete']=count>len(d)
+    return entry,internal,excluded,note
+
+
+
+# First click is a visit-level observation, not the most frequently clicked button.
+# The Data API cannot reconstruct per-visit sequences from eventCount aggregates.
+# A dedicated event or event-scoped flag may be used ONLY after its collection
+# contract (one emission for the first home click per lounge visit, reset on
+# new visit, not on rerender/navigation) is confirmed by the property owner.
+def _first_click_candidates(cfg,token,start,end,meta):
+    pattern=r'.*(first.*click|click.*first|첫.*클릭|최초.*클릭|click.*(?:order|index|seq)|(?:order|index|seq).*click).*'
+    rows=[]
+    for item in custom_dimensions(meta):
+        field=str(item.get('apiName',''))
+        ui=str(item.get('uiName',''))
+        if field.startswith('customEvent:') and re.fullmatch(pattern,field+' '+ui,re.I):
+            rows.append({'구분':'이벤트 범위 측정기준 후보','원문':field,'표시 이름':ui,
+                         '이벤트 수':None,'상태':'방문별 1회 수집 정의 확인 필요'})
+    if field_is_available(meta,'eventName','eventCount'):
+        data,raw=safe_query(cfg,token,start,end,['eventName'],['eventCount'],
+                            f_regex('eventName',pattern),limit=200,sort='eventCount',show_error=False)
+        if data is not None:
+            for _,row in data.iterrows():
+                rows.append({'구분':'이벤트 이름 후보','원문':row['eventName'],'표시 이름':'',
+                             '이벤트 수':row['eventCount'],'상태':'방문별 1회 수집 정의 확인 필요'})
+        else:
+            rows.append({'구분':'이벤트 이름 조회 상태','원문':'','표시 이름':'','이벤트 수':None,
+                         '상태':'GA4 조회 실패 · 후보 없음으로 해석하지 않음'})
+    return pd.DataFrame(rows,columns=['구분','원문','표시 이름','이벤트 수','상태'])
+
+
+def _first_click_home(value,extra=()):
+    # Exact home roots only. A prefix match would also accept detail/order pages.
+    value=_home_click_text(value)
+    if not value:return False
+    norm=lambda x:re.sub(r'\s+','',str(x)).replace('＞','>').casefold()
+    homes={'KT멤버십>쇼핑라운지','쇼핑라운지'}
+    for root in tuple(homes):
+        homes.update(root+'>'+part for part in ('홈','메인','메인화면','HOME','MAIN'))
+    return norm(value) in {norm(x) for x in (*homes,*extra) if _home_click_text(x)}
+
+
+def _first_click_report(cfg,token,start,end,meta,fields):
+    """Return exact first-click aggregate only for a verified collection contract.
+    No estimation, distinct-user substitution, session count, or top-click fallback.
+    """
+    setting=cfg.get('first_click') or {}
+    event=str(setting.get('event') or '').strip()
+    flag=str(setting.get('flag_field') or '').strip()
+    flag_value=str(setting.get('flag_value') or '').strip()
+    page=fields.get('evt_page');label=fields.get('evt_label');area=fields.get('evt_area')
+    if setting.get('verified_per_visit') is not True or not event and not flag:
+        return None,None,_first_click_candidates(cfg,token,start,end,meta),(
+            '첫 클릭 전용 이벤트/측정기준 확인 필요 · 전체 클릭 수로 대체하지 않음')
+    if not event:event='click_event'
+    if event=='click_event' and not flag:
+        return None,None,None,'일반 click_event만으로는 방문별 첫 클릭을 식별할 수 없습니다.'
+    if flag and (not flag.startswith('customEvent:') or not flag_value or not field_is_available(meta,flag)):
+        return None,None,None,'첫 클릭 플래그 측정기준 또는 설정값 확인 필요'
+    if (not page or not label or page==label or
+        not page.startswith('customEvent:') or not label.startswith('customEvent:') or
+        (flag and flag in (page,label,area)) or
+        not field_is_available(meta,page,label,'unifiedScreenName','eventCount')):
+        return None,None,None,'이벤트 페이지·라벨 측정기준 확인 필요'
+    if not area or area in (page,label) or not area.startswith('customEvent:') or not field_is_available(meta,area):
+        area=None
+    dims=['unifiedScreenName',page,label]+([area] if area else [])
+    filt=f_and(f_eq('eventName',event),f_eq(flag,flag_value) if flag else None)
+    d,raw=safe_query(cfg,token,start,end,dims,['eventCount'],filt,limit=20000,sort='eventCount',show_error=False)
+    if d is None:return None,None,None,'첫 클릭 이벤트 조회 불가 · GA4 측정기준 또는 필터 확인 필요'
+    d=d.rename(columns={'unifiedScreenName':'GA 화면 이름 원문',page:'이벤트 페이지 원문',
+                        label:'이벤트 라벨 원문','eventCount':'첫 클릭 수',
+                        **({area:'이벤트 영역 원문'} if area else {})})
+    if not area:d['이벤트 영역 원문']=''
+    extra=setting.get('home_pages',[])
+    extra=tuple(str(x) for x in extra) if isinstance(extra,(tuple,list)) else ()
+    reasons=[]
+    for _,row in d.iterrows():
+        origin=row['이벤트 페이지 원문'];screen=row['GA 화면 이름 원문']
+        # Explicit home-event-page AND home-screen evidence. An unidentified
+        # or conflicting screen is not accepted, even with a first-click tag.
+        if not _first_click_home(origin,extra) or not _first_click_home(screen):
+            reason='홈 클릭 발생 화면 미확인 또는 불일치'
+        elif not _home_click_text(row['이벤트 라벨 원문']):
+            reason='이벤트 라벨 미확인'
+        else:
+            # User-confirmed membership-only control, even if mislabeled as home.
+            control=re.sub(r'\s+','',str(row['이벤트 영역 원문'])+' '+str(row['이벤트 라벨 원문'])).lower()
+            if (_home_click_text(row['이벤트 라벨 원문']).lower() in ('바코드','barcode') or
+                re.search(r'(?:하단|바텀|bottom|footer).*?(?:바코드|barcode)|(?:바코드|barcode).*?(?:하단|바텀|bottom|footer)',control)):
+                reason='KT멤버십 전용 하단 바코드'
+            else:reason='집계 포함'
+        reasons.append(reason)
+    d['판정 근거']=reasons
+    d['이벤트 이름 원문']=event
+    if flag:
+        d['첫 클릭 플래그 측정기준']=flag
+        d['첫 클릭 플래그 값']=flag_value
+    keep=d[d['판정 근거']=='집계 포함'].copy()
+    rejected=d[d['판정 근거']!='집계 포함'].copy()
+    count=int((raw or {}).get('rowCount',len(d)) or 0)
+    metadata=(raw or {}).get('metadata',{})
+    incomplete=count>len(d) or metadata.get('dataLossFromOtherRow') or metadata.get('subjectToThresholding')
+    if incomplete:
+        keep.attrs['rank_incomplete']=True
+        return keep,rejected,None,'GA4 행 제한·병합 또는 개인정보 보호 임계값 적용 · 정확한 TOP 5 미표시'
+    total=float(keep['첫 클릭 수'].sum())
+    keep['비중(%)']=keep['첫 클릭 수']/total*100 if total>0 else 0.0
+    return keep,rejected,None,('방문별 1회 수집 확인된 이벤트 · 홈 화면·라벨 원문 기준 · 미식별/충돌 제외'
+        if total>0 else '선택 기간에 확인 가능한 첫 클릭 이벤트 없음')
 
 
 def _home_age(age):
@@ -2001,22 +2210,25 @@ def main_page(cfg,token,start,end,fields,meta):
                           ['itemsViewed'],None,limit=2000,sort='itemsViewed')
     top_rank=_ga_top_detail_products(screen,items)
     channel=optional_report(cfg,token,start,end,meta,['sessionDefaultChannelGroup'],['sessions'],VISIT_FILTER,limit=500,sort='sessions')
-    entry=_home_entry_clicks(cfg,token,start,end,meta,fields)
-    clicks=click_data(cfg,token,start,end,meta,fields,strict_screen=True)
-    button_clicks=None
-    if clicks is not None and not clicks.empty:
-        button_clicks=clicks.copy()
-        button_clicks['버튼·콘텐츠']=button_clicks.apply(lambda r: ' · '.join(str(r[k]) for k in ('evt_area','evt_label') if not empty_label(r[k])) ,axis=1)
-        button_clicks=button_clicks[button_clicks['버튼·콘텐츠'].ne('')]
+    entry,button_clicks,excluded_clicks,click_note=_home_click_reports(cfg,token,start,end,meta,fields)
+    clicks=button_clicks
+    # Preserve full aggregate rows in detail tabs; only rank exact raw labels.
+    entry_rank=[] if entry is None or entry.attrs.get('rank_incomplete') else _home_rows(entry,'이벤트 라벨 원문','클릭 수')
+    first_clicks,first_excluded,first_candidates,first_note=_first_click_report(cfg,token,start,end,meta,fields)
+    first_rank=[] if first_clicks is None or first_clicks.attrs.get('rank_incomplete') else _home_rows(first_clicks,'이벤트 라벨 원문','첫 클릭 수')
+    first_total=float(first_clicks['첫 클릭 수'].sum()) if first_rank else None
     purchase_items=optional_report(cfg,token,start,end,meta,['itemId','itemName'],['itemsPurchased'],order_filter(),limit=1000,sort='itemsPurchased')
     st.divider()
     a,b,c=st.columns(3,gap='medium')
     with a:
         _home_rank('유입 채널 TOP 5',_home_rows(channel,'sessionDefaultChannelGroup','sessions'), 'GA4 세션 채널 기준 · Organic Search / Direct 등 실제 기록', '회')
     with b:
-        _home_rank('KT멤버십 앱 진입 버튼 후보 TOP 5',_home_rows(entry,'진입 버튼 후보','클릭 수'),'KT멤버십 외부(쇼핑라운지 제외) 화면 이름 + 쇼핑라운지 명시 클릭 라벨 기준 · 실제 진입 성공 및 직전 클릭 순서는 미검증','회')
+        _home_rank('KT멤버십 앱 진입 버튼 후보 TOP 5',entry_rank,'KT멤버십 내부·쇼핑라운지 외부의 이벤트 페이지 + 쇼핑라운지 명시 라벨 원문 · 실제 진입 성공 미검증','회')
     with c:
-        _home_rank('쇼핑라운지 내부 인기 클릭 TOP 5',_home_rows(button_clicks,'버튼·콘텐츠','클릭 수'),'쇼핑라운지 화면 이름으로 제한한 click_event · 영역 및 라벨 기준 · 중복 클릭 포함','회')
+        _home_rank('쇼핑라운지 진입 후 첫 클릭 TOP 5',first_rank,first_note,'회',share_total=first_total)
+        if first_rank:st.caption('비중: 순위에 포함 가능한 전체 첫 클릭 수 기준 (TOP 5 외 포함)')
+        elif first_candidates is not None:st.caption('하단 전체 상세 데이터 → 첫 클릭 수집 후보에서 자동 탐색 결과 확인')
+    if click_note:st.caption(click_note)
     st.divider()
     c1,c2,c3=st.columns(3,gap='medium')
     with c1:_ga_donut('os',os_rows,os_source)
@@ -2067,7 +2279,7 @@ def main_page(cfg,token,start,end,fields,meta):
     full_data_tabs([
         ('기간별 실적',base,'쇼핑라운지 화면 screen_view / 주문완료 구매 · 일자별 고유 고객 합산 금지'),
         ('유입 채널',channel,'쇼핑라운지 방문 세션 채널'),
-        ('앱 진입 버튼 후보',entry,'쇼핑라운지 명시 클릭 라벨 · 진입 성공 미검증'),
+        ('앱 진입 버튼 후보',entry,'KT멤버십 외부 이벤트 페이지 + 쇼핑라운지 명시 라벨 원문 · 진입 성공 미검증',click_note),
         ('구매 상품',purchase_items,'쇼핑라운지 주문완료 구매 수량'),
         ('성별',gender,'KT멤버십 회원 정보 / GA4 추정 인구통계 분리'),
         ('연령',age,'KT멤버십 회원 정보 / GA4 추정 인구통계 분리'),
@@ -2075,8 +2287,12 @@ def main_page(cfg,token,start,end,fields,meta):
         ('24시간 유입·구매',hours,'시간대별 고객은 다른 시간과 중복 가능'),
         ('상품 상세 TOP',popular,'쇼핑라운지 상품 상세 화면 조회'),
         ('기획전',promo,'쇼핑라운지 기획전 화면 조회'),
-        ('내부 인기 클릭',button_clicks,'쇼핑라운지 내부 클릭 영역 및 라벨'),
-        ('클릭 영역',clicks,'쇼핑라운지 식별된 click_event만 포함')
+        ('진입 후 첫 클릭',first_clicks,'방문마다 최초 홈 클릭 1회 · 확인된 수집 이벤트만',first_note),
+        ('첫 클릭 수집 후보',first_candidates,'자동 탐색한 수집 후보 · 실제 첫 클릭 순위가 아님',first_note),
+        ('첫 클릭 분류 제외',first_excluded,'홈 클릭 화면 미확인·불일치 또는 라벨 미확인 등',first_note),
+        ('내부 전체 클릭',button_clicks,'쇼핑라운지 실제 이벤트 페이지 · 라벨 원문 · 첫 클릭과 다른 지표',click_note),
+        ('클릭 영역',clicks,'쇼핑라운지 내부 클릭의 이벤트 영역·페이지·라벨 원문',click_note),
+        ('클릭 분류 제외',excluded_clicks,'조회 후보 중 발생 화면 미확인·불일치 및 외부 클릭 등 순위 제외 행',click_note)
     ],start,end,'overview')
 
 
