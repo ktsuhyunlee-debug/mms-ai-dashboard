@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""쇼핑라운지 GA 탐색 보고서 v11.18 · 네이비 인사이트 UI · C+B 퍼널 · 구매 이벤트 자동 점검 · 7개 메뉴 유지.
+"""쇼핑라운지 GA 탐색 보고서 v11.19 · 네이비 인사이트 UI · C+B 퍼널 · 구매 이벤트 자동 점검 · 7개 메뉴 유지.
 
 Streamlit Secrets:
 [service_account] json = '''서비스 계정 JSON 전체 내용'''
@@ -34,6 +34,8 @@ API = "https://analyticsdata.googleapis.com/v1beta"
 ALPHA = "https://analyticsdata.googleapis.com/v1alpha"
 SCOPE = "https://www.googleapis.com/auth/analytics.readonly"
 DEFAULT_PROPERTY = "544313553"
+# Verified in the KT Membership GA4 custom definitions screen (user scope).
+CONFIRMED_GRADE_DIMENSION = "customUser:up_level"
 LOUNGE_TITLE = "KT멤버십>쇼핑라운지"
 # GA4 탐색의 「총 구매 수익」과 같은 grossPurchaseRevenue를 우선 사용합니다.
 GROSS_REVENUE = "grossPurchaseRevenue"
@@ -55,7 +57,7 @@ NAV_CARDS = [
 BLUE, TEAL, ORANGE, LIGHT = "#294A7B", "#A8C2E8", "#D1A063", "#E9EFF7"
 
 st.markdown("""<style>
-/* Shopping Lounge GA4 · Navy Insight (flat minimal redesign, v11.18) */
+/* Shopping Lounge GA4 · Navy Insight (flat minimal redesign, v11.19) */
 :root{
  --forest:#121923;--forest2:#08172F;--green:#294A7B;--green2:#063F9A;
  --mint:#A6C2E8;--mint-soft:#E8EFF8;--line:#E3E6E9;--ink:#171F2C;
@@ -312,7 +314,7 @@ CUSTOMER_FIELD_ALIASES={
                'customer_gender','customer_sex','gender','sex','성별'],
     'age': ['고객_연령대','고객 연령대','up_age','user_age','user_age_group',
             'customer_age','age_group','age','연령대','연령'],
-    'grade': ['고객_등급','고객 등급','up_grade','up_membership_grade',
+    'grade': ['고객_등급','고객 등급','up_level','up_grade','up_membership_grade',
               'user_grade','membership_grade','membership_tier','member_grade',
               'membership_level','grade','tier','등급'],
     'login': ['고객_고객 로그인 유형','고객_로그인 유형','로그인 유형',
@@ -521,7 +523,7 @@ def customer_role_tags(meta, api_name):
         tags.add('gender')
     if ('등급' in joined or parts.intersection({'grade','tier','membershiptier',
                                             'membershipgrade','membershiplevel'}) or
-        compact in {'upgrade','upmembershipgrade','usergrade','membergrade'}):
+        compact in {'uplevel','upgrade','upmembershipgrade','usergrade','membergrade'}):
         tags.add('grade')
     if ('로그인' in joined or parts.intersection({'login','logintype','loginmethod',
                                               'authtype','authmethod','signin'}) or
@@ -1579,7 +1581,12 @@ def _grade_known(value):
 
 def grade_uv_report(cfg,token,start,end,meta,fields):
     """Grade dimension and metrics, with strictly lounge-scoped alternatives."""
-    candidates=_grade_candidates(meta,fields)
+    # The actual configured user property was supplied by the user (GA4 custom
+    # definitions). Do not let an incomplete/stale metadata listing block the
+    # read-only report. Pin this known mapping only to the confirmed property.
+    confirmed=str(cfg.get('property',''))==DEFAULT_PROPERTY
+    candidates=[CONFIRMED_GRADE_DIMENSION] if confirmed else _grade_candidates(meta,fields)
+    if confirmed:fields['grade']=CONFIRMED_GRADE_DIMENSION
     if not candidates:
         return None,None,'GA4에서 고객_등급 맞춤 측정기준을 찾지 못했습니다. 관리자용 필드 진단에서 등급 연결을 확인해 주세요.'
     if not field_is_available(meta,'activeUsers'):
@@ -1623,6 +1630,8 @@ def grade_uv_report(cfg,token,start,end,meta,fields):
             return data[['멤버십 등급','총 사용자','활성 사용자']],total,note
     if saw_report:
         return None,None,'선택 기간의 쇼핑라운지 이벤트에 VIP·VVIP 등 확인 가능한 고객 등급 값이 없습니다. KT멤버십 전체 수치로 대체하지 않았습니다.'
+    if confirmed:
+        return None,None,'확인된 고객_등급(up_level)을 직접 조회했으나 GA4 API가 결과를 반환하지 않았습니다. 속성 및 조회 권한을 확인해 주세요.'
     return None,None,'고객_등급은 등록되어 있으나 쇼핑라운지 조건과 함께 조회할 수 없습니다. 관리자용 필드 진단을 확인해 주세요.'
 
 def profile_table(cfg,token,start,end,meta,fields,kind):
@@ -3692,7 +3701,7 @@ def main():
     with st.sidebar.expander('관리자용 · GA4 필드 진단',expanded=False):
         st.dataframe(pd.DataFrame([{'필드':k,'API 이름':v or '미등록/미확인'} for k,v in fields.items()]),
                      hide_index=True,use_container_width=True)
-    st.caption('v11.18 · GA4 기준 · 다시 조회할 때 최대 10분 전 결과가 표시될 수 있습니다. 개인별 이용 기록은 포함하지 않습니다.')
+    st.caption('v11.19 · GA4 기준 · 다시 조회할 때 최대 10분 전 결과가 표시될 수 있습니다. 개인별 이용 기록은 포함하지 않습니다.')
 
 
 if __name__=='__main__':
