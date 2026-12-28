@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""쇼핑라운지 GA 탐색 보고서 v11.14 · 네이비 인사이트 UI · C+B 퍼널 · 구매 이벤트 자동 점검 · 7개 메뉴 유지.
+"""쇼핑라운지 GA 탐색 보고서 v11.15 · 네이비 인사이트 UI · C+B 퍼널 · 구매 이벤트 자동 점검 · 7개 메뉴 유지.
 
 Streamlit Secrets:
 [service_account] json = '''서비스 계정 JSON 전체 내용'''
@@ -55,7 +55,7 @@ NAV_CARDS = [
 BLUE, TEAL, ORANGE, LIGHT = "#294A7B", "#A8C2E8", "#D1A063", "#E9EFF7"
 
 st.markdown("""<style>
-/* Shopping Lounge GA4 · Navy Insight (flat minimal redesign, v11.14) */
+/* Shopping Lounge GA4 · Navy Insight (flat minimal redesign, v11.15) */
 :root{
  --forest:#121923;--forest2:#08172F;--green:#294A7B;--green2:#063F9A;
  --mint:#A6C2E8;--mint-soft:#E8EFF8;--line:#E3E6E9;--ink:#171F2C;
@@ -1614,7 +1614,7 @@ def full_data_tabs(entries,start,end,key):
         st.info('조회된 상세표가 없습니다.');return
     names=[str(x[0]) for x in entries]
     chosen=(st.segmented_control('전체 데이터 탭', names, default=names[0],
-                                  key='v10_raw_tab_'+key) or names[0])
+                                  key=('v1115_raw_tab_' if key=='overview' else 'v10_raw_tab_')+key) or names[0])
     ix=names.index(chosen)
     _,df,note,*extra=entries[ix]
     scoped_raw_report(chosen,df,f'v10_{key}_{ix}_{start}_{end}',source=note,
@@ -2443,7 +2443,6 @@ def main_page(cfg,token,start,end,fields,meta):
         ('기간별 실적',base,'쇼핑라운지 화면 screen_view / 주문완료 구매 · 일자별 고유 고객 합산 금지'),
         ('유입 채널',channel,'쇼핑라운지 방문 세션 채널'),
         ('앱 진입 버튼',entry,'실제 이벤트 페이지·영역·라벨 조합 · 활성 사용자는 버튼 간 중복 가능',entry_note),
-        ('앱 진입 제외',entry_excluded,'진입 후보 중 분류 제외 데이터',entry_note),
         ('구매 상품',purchase_items,'쇼핑라운지 주문완료 구매 수량'),
         ('성별',gender,'KT멤버십 회원 정보 / GA4 추정 인구통계 분리'),
         ('연령',age,'KT멤버십 회원 정보 / GA4 추정 인구통계 분리'),
@@ -2454,8 +2453,6 @@ def main_page(cfg,token,start,end,fields,meta):
         ('내부 방문 화면 TOP 5',destination_top,'GA4 조회수 내림차순 상위 화면 · 순차 이동 아님',destination_rank_note),
         ('내부 방문 화면',destination,'홈 제외 쇼핑라운지 하위 화면 원문 · 조회된 상세 행',destination_note),
         ('화면 유형별 조회',screen_groups,'쇼핑라운지 > 다음 경로 문자열 기준 분류 · 순차 이동 아님',destination_note),
-        ('내부 전체 클릭',button_clicks,'쇼핑라운지 실제 이벤트 페이지 · 라벨 원문 · 첫 클릭과 다른 지표',click_note),
-        ('클릭 영역',clicks,'쇼핑라운지 내부 클릭의 이벤트 영역·페이지·라벨 원문',click_note),
         ('클릭 분류 제외',excluded_clicks,'조회 후보 중 발생 화면 미확인·불일치 및 외부 클릭 등 순위 제외 행',click_note)
     ],start,end,'overview')
 
@@ -3575,7 +3572,7 @@ def main():
     with st.sidebar.expander('관리자용 · GA4 필드 진단',expanded=False):
         st.dataframe(pd.DataFrame([{'필드':k,'API 이름':v or '미등록/미확인'} for k,v in fields.items()]),
                      hide_index=True,use_container_width=True)
-    st.caption('v11.14 · 네이비 인사이트 · 읽기 전용 GA4 Data API · 조회 데이터 10분 캐시 · 확인되지 않은 이벤트 연결/전환율은 계산하지 않습니다. '
+    st.caption('v11.15 · 네이비 인사이트 · 읽기 전용 GA4 Data API · 조회 데이터 10분 캐시 · 확인되지 않은 이벤트 연결/전환율은 계산하지 않습니다. '
                '전체 데이터 표는 **집계 상세 데이터**이며 원본 고객 로그가 아닙니다.')
 
 
