@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""쇼핑라운지 GA 탐색 보고서 v11.17 · 네이비 인사이트 UI · C+B 퍼널 · 구매 이벤트 자동 점검 · 7개 메뉴 유지.
+"""쇼핑라운지 GA 탐색 보고서 v11.18 · 네이비 인사이트 UI · C+B 퍼널 · 구매 이벤트 자동 점검 · 7개 메뉴 유지.
 
 Streamlit Secrets:
 [service_account] json = '''서비스 계정 JSON 전체 내용'''
@@ -55,7 +55,7 @@ NAV_CARDS = [
 BLUE, TEAL, ORANGE, LIGHT = "#294A7B", "#A8C2E8", "#D1A063", "#E9EFF7"
 
 st.markdown("""<style>
-/* Shopping Lounge GA4 · Navy Insight (flat minimal redesign, v11.17) */
+/* Shopping Lounge GA4 · Navy Insight (flat minimal redesign, v11.18) */
 :root{
  --forest:#121923;--forest2:#08172F;--green:#294A7B;--green2:#063F9A;
  --mint:#A6C2E8;--mint-soft:#E8EFF8;--line:#E3E6E9;--ink:#171F2C;
@@ -1549,28 +1549,81 @@ def cohort_by_dimension(cfg, token, start, end, dim, label, source):
     return result[['정보 출처','구분','분류','방문 고객 수','구매 고객 수','구매금액(원)','방문 비중(%)']]
 
 
-def grade_uv_report(cfg,token,start,end,meta,fields):
-    """The user-confirmed 고객_등급 + totalUsers / activeUsers view.
-    The UI exploration segment definition is not supplied; scope the report to
-    shopping lounge screen_view rather than claim a user segment match.
-    """
-    grade=fields.get('grade')
-    if not grade or not field_is_available(meta,grade,'totalUsers','activeUsers'):
-        return None,None,'고객_등급 또는 사용자 측정항목 확인 필요'
-    dims=['totalUsers','activeUsers']
-    data,raw=safe_query(cfg,token,start,end,[grade],dims,VISIT_FILTER,limit=200,sort='activeUsers',show_error=False)
-    totals,_=safe_query(cfg,token,start,end,[],dims,VISIT_FILTER,limit=1,show_error=False)
-    if data is None:return None,None,'고객_등급 사용자 보고서 조회 불가'
-    data=data.rename(columns={grade:'멤버십 등급','totalUsers':'총 사용자','activeUsers':'활성 사용자'})
-    total=({k:one(totals,k) for k in dims} if totals is not None and not totals.empty else None)
-    # Keep existing privacy rule for this publicly shared dashboard.
-    private=(data['총 사용자']<10)|(data['활성 사용자']<10)
-    data.loc[private,['총 사용자','활성 사용자']]=float('nan')
-    note='쇼핑라운지 이용 고객 기준. 한 고객이 여러 등급에 포함될 수 있어 전체 고객 수는 따로 집계합니다. 10명 미만은 비공개입니다.'
-    if raw and (raw.get('rowCount',0)>len(data) or raw.get('metadata',{}).get('subjectToThresholding') or raw.get('metadata',{}).get('dataLossFromOtherRow')):
-        note+=' · GA4 행 제한/병합 또는 개인정보 보호 임계값 적용'
-    return data,total,note
+def _grade_candidates(meta,fields):
+    """Only try registered custom dimensions with confirmed grade names."""
+    found=[]
+    exact=canonical('고객_등급')
+    aliases={canonical(x) for x in CUSTOMER_FIELD_ALIASES['grade']}
+    for d in custom_dimensions(meta):
+        name=str(d.get('apiName',''))
+        if not name.startswith(('customUser:','customEvent:')):continue
+        ui=canonical(d.get('uiName',''))
+        suffix=canonical(name.partition(':')[2].split('[')[0])
+        tags=customer_role_tags(meta,name)
+        if ui==exact or ((ui in aliases or suffix in aliases) and tags=={'grade'}):
+            found.append((name,ui==exact))
+    found.sort(key=lambda t:(not t[1],not t[0].startswith('customUser:'),t[0]))
+    names=[n for n,_ in found]
+    configured=fields.get('grade')
+    if configured and configured in names and configured!=names[0]:
+        # Prefer the exact exploration UI label over generic aliases.
+        if configured in [n for n,ex in found if ex]:
+            names.remove(configured);names.insert(0,configured)
+    return names
 
+
+def _grade_known(value):
+    text=str(value).strip().casefold()
+    return text in {'vip','vvip','white','silver','gold','일반','일반회원','일반 회원','화이트','실버','골드'}
+
+
+def grade_uv_report(cfg,token,start,end,meta,fields):
+    """Grade dimension and metrics, with strictly lounge-scoped alternatives."""
+    candidates=_grade_candidates(meta,fields)
+    if not candidates:
+        return None,None,'GA4에서 고객_등급 맞춤 측정기준을 찾지 못했습니다. 관리자용 필드 진단에서 등급 연결을 확인해 주세요.'
+    if not field_is_available(meta,'activeUsers'):
+        return None,None,'GA4 활성 사용자 항목을 조회할 수 없습니다.'
+    have_total=field_is_available(meta,'totalUsers')
+    scopes=[(VISIT_FILTER,'쇼핑라운지 화면 방문 고객 기준'),
+            (shop_filter(),'쇼핑라운지 화면에서 기록된 전체 이벤트의 활성 사용자 기준')]
+    page1=fields.get('page1')
+    if page1 and available_meta(meta,page1):
+        scopes.append((f_eq(page1,LOUNGE_TITLE),'쇼핑라운지 1Depth에서 기록된 활성 사용자 기준'))
+    saw_report=False
+    for flt,scope_note in scopes:
+        for grade in candidates:
+            metrics=['totalUsers','activeUsers'] if have_total else ['activeUsers']
+            data,raw=safe_query(cfg,token,start,end,[grade],metrics,flt,limit=200,sort='activeUsers',show_error=False)
+            # Some event-scoped definitions are incompatible with a combined report.
+            if data is None and have_total:
+                metrics=['activeUsers']
+                data,raw=safe_query(cfg,token,start,end,[grade],metrics,flt,limit=200,sort='activeUsers',show_error=False)
+            if data is None:continue
+            saw_report=True
+            if data.empty or not {grade,'activeUsers'}.issubset(data.columns):continue
+            counts=pd.to_numeric(data['activeUsers'],errors='coerce')
+            if not (data[grade].map(_grade_known)&counts.gt(0)).any():continue
+            data=data.rename(columns={grade:'멤버십 등급','totalUsers':'총 사용자','activeUsers':'활성 사용자'}).copy()
+            data['활성 사용자']=pd.to_numeric(data['활성 사용자'],errors='coerce')
+            if '총 사용자' not in data:data['총 사용자']=float('nan')
+            else:data['총 사용자']=pd.to_numeric(data['총 사용자'],errors='coerce')
+            private=data['활성 사용자'].lt(10)|data['활성 사용자'].isna()|data['총 사용자'].lt(10)
+            data.loc[private,['총 사용자','활성 사용자']]=float('nan')
+            totals,_=safe_query(cfg,token,start,end,[],['totalUsers','activeUsers'] if have_total else ['activeUsers'],flt,limit=1,show_error=False)
+            if totals is None and have_total:
+                totals,_=safe_query(cfg,token,start,end,[],['activeUsers'],flt,limit=1,show_error=False)
+            total={k:one(totals,k) for k in ['totalUsers','activeUsers']} if totals is not None and not totals.empty else None
+            note=scope_note+'. 한 고객이 여러 등급에 포함될 수 있습니다. 10명 미만은 비공개입니다.'
+            if 'totalUsers' not in metrics:note+=' · 총 사용자 수는 확인 불가'
+            quality=(raw or {}).get('metadata',{})
+            if int((raw or {}).get('rowCount',0) or 0)>len(data) or quality.get('subjectToThresholding') or quality.get('dataLossFromOtherRow'):
+                note+=' · GA4 일부 데이터 제한 또는 합산 적용'
+            fields['grade']=grade
+            return data[['멤버십 등급','총 사용자','활성 사용자']],total,note
+    if saw_report:
+        return None,None,'선택 기간의 쇼핑라운지 이벤트에 VIP·VVIP 등 확인 가능한 고객 등급 값이 없습니다. KT멤버십 전체 수치로 대체하지 않았습니다.'
+    return None,None,'고객_등급은 등록되어 있으나 쇼핑라운지 조건과 함께 조회할 수 없습니다. 관리자용 필드 진단을 확인해 주세요.'
 
 def profile_table(cfg,token,start,end,meta,fields,kind):
     found=[]
@@ -2480,13 +2533,18 @@ def main_page(cfg,token,start,end,fields,meta):
     grades,_,grade_note=grade_uv_report(cfg,token,start,end,meta,fields)
     grade_rows=[]
     if grades is not None and not grades.empty:
-        grade_rows=[(str(k),float(n)) for k,n in zip(grades['멤버십 등급'],grades['활성 사용자']) if pd.notna(n) and float(n)>=10 and not empty_label(str(k))]
+        grade_rows=[(str(k),float(n)) for k,n in zip(grades['멤버십 등급'],grades['활성 사용자']) if pd.notna(n) and float(n)>=10 and str(k).strip().casefold() not in MISSING and not empty_label(str(k).strip())]
     st.divider()
     a,b,c,d=st.columns(4,gap='medium')
     with a:_overview_donut('기기별 비중','기기별 고객 비중',list((os_rows or {}).items()),'Android·iOS 고객 기준 · 중복 가능')
     with b:_overview_donut('성별 비중','성별 고객 비중',list((gender_rows or {}).items()),str(gender_source or '성별 정보 확인 필요')+' · 미확인 제외')
     with c:_overview_donut('연령별 비중','연령별 고객 비중',age_rows,age_note)
-    with d:_overview_donut('등급별 비중','등급별 고객 비중',grade_rows,'공개 가능한 등급별 활성 사용자 합계 기준 · 등급 중복 가능')
+    with d:
+        if grade_rows:
+            _overview_donut('등급별 비중','등급별 고객 비중',grade_rows,grade_note+' · 공개 등급 합계 대비 비중')
+        else:
+            st.markdown('<div class="ga-panel-heading">등급별 비중</div>',unsafe_allow_html=True)
+            st.caption(grade_note if grades is None else '공개 가능한 등급별 고객이 없습니다. 10명 미만 및 미확인 등급은 제외합니다.')
 
     popular=screen[screen['페이지 유형']=='상품 상세'].copy() if screen is not None and not screen.empty else None
     promo=screen[screen['페이지 유형']=='기획전'].copy() if screen is not None and not screen.empty else None
@@ -2570,6 +2628,7 @@ def customers_page(cfg,token,start,end,fields,meta):
             print_compact_table('멤버십 등급별 UV',grade_uv,25)
             st.caption(grade_note+' · GA4 탐색 보고서의 고객 선택 조건에 따라 수치가 달라질 수 있습니다.')
             results.append(('등급별 UV',grade_uv,grade_note))
+            field=fields.get('grade')
         d=cohort_by_dimension(cfg,token,start,end,field,kind,'KT멤버십 회원 정보') if field else None
         if d is None:st.info('회원 정보가 등록되지 않았거나 선택 기간의 이용·구매 기록에서 확인되지 않습니다.')
         else:print_compact_table(kind+'별 고객 성과',d,35)
@@ -3633,7 +3692,7 @@ def main():
     with st.sidebar.expander('관리자용 · GA4 필드 진단',expanded=False):
         st.dataframe(pd.DataFrame([{'필드':k,'API 이름':v or '미등록/미확인'} for k,v in fields.items()]),
                      hide_index=True,use_container_width=True)
-    st.caption('v11.17 · GA4 기준 · 다시 조회할 때 최대 10분 전 결과가 표시될 수 있습니다. 개인별 이용 기록은 포함하지 않습니다.')
+    st.caption('v11.18 · GA4 기준 · 다시 조회할 때 최대 10분 전 결과가 표시될 수 있습니다. 개인별 이용 기록은 포함하지 않습니다.')
 
 
 if __name__=='__main__':
