@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""쇼핑라운지 GA 탐색 보고서 v11.20 · 네이비 인사이트 UI · C+B 퍼널 · 구매 이벤트 자동 점검 · 7개 메뉴 유지.
+"""쇼핑라운지 GA 탐색 보고서 v11.21 · 네이비 인사이트 UI · C+B 퍼널 · 구매 이벤트 자동 점검 · 7개 메뉴 유지.
 
 Streamlit Secrets:
 [service_account] json = '''서비스 계정 JSON 전체 내용'''
@@ -57,7 +57,7 @@ NAV_CARDS = [
 BLUE, TEAL, ORANGE, LIGHT = "#294A7B", "#A8C2E8", "#D1A063", "#E9EFF7"
 
 st.markdown("""<style>
-/* Shopping Lounge GA4 · Navy Insight (flat minimal redesign, v11.20) */
+/* Shopping Lounge GA4 · Navy Insight (flat minimal redesign, v11.21) */
 :root{
  --forest:#121923;--forest2:#08172F;--green:#294A7B;--green2:#063F9A;
  --mint:#A6C2E8;--mint-soft:#E8EFF8;--line:#E3E6E9;--ink:#171F2C;
@@ -262,6 +262,19 @@ section[data-testid="stSidebar"] [data-testid="stExpander"] summary{color:#D7E3F
  color:#444E5E;font-size:.74rem}
 .ga-donut-label strong{font-size:.83rem;color:#1C2739}
 .ga-dot{display:inline-block;width:8px;height:8px;border-radius:100%;margin-right:7px}
+
+/* Ranked overview panels: name above the bar, value at right. */
+.ga-overview-rank-heading{font-size:.91rem;font-weight:850;color:#294A7B;margin:2px 0 9px}
+.ga-overview-rank-list{display:flex;flex-direction:column;gap:4px}
+.ga-overview-rank-item{display:grid;grid-template-columns:24px minmax(0,1fr);column-gap:7px;row-gap:3px;align-items:center;padding:6px 0;border-bottom:1px solid #E8EDF3}
+.ga-overview-rank-item:last-child{border-bottom:0}
+.ga-overview-rank-name{color:#263A56;font-size:.81rem;font-weight:670;line-height:1.3;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+.ga-overview-rank-measure{grid-column:2;display:flex;align-items:center;gap:10px;min-width:0}
+.ga-overview-rank-track{height:7px;flex:1;min-width:16px;background:#E6EDF6;border-radius:6px;overflow:hidden}
+.ga-overview-rank-fill{background:#7394BE;height:100%;border-radius:6px}
+.ga-overview-rank-item:first-child .ga-overview-rank-fill{background:#193657}
+.ga-overview-rank-value{color:#294A7B;font-weight:790;font-size:.8rem;font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right}
+
 .ga-rank-row{display:grid;grid-template-columns:23px minmax(0,1.9fr) minmax(20px,.5fr) minmax(64px,auto);gap:7px;
  align-items:center;border-top:1px solid #EEF0F2;padding:9px 0}
 .ga-rank-number{background:#DDE7F5;border-radius:14px;text-align:center;color:#19345F;font-weight:850;font-size:.73rem;padding:3px}
@@ -1990,6 +2003,29 @@ def _home_rank(title, rows, note, unit='', share_total=None, strip_prefix=''):
     st.caption(note)
 
 
+
+def _overview_rank_panel(title,rows,note,unit='',strip_prefix=''):
+    st.markdown(f'<div class="ga-overview-rank-heading">{html.escape(title)}</div>',unsafe_allow_html=True)
+    if not rows:
+        st.caption('조회 가능한 데이터가 없습니다.')
+        st.caption(note)
+        return
+    largest=max(v for _,v in rows) or 1
+    markup=[]
+    for i,(name,value) in enumerate(rows,1):
+        original=str(name)
+        full=html.escape(original,quote=True)
+        visible=html.escape(original.removeprefix(strip_prefix) if strip_prefix else original)
+        amount=f'{value:,.0f}{unit}'
+        markup.append(f'<div class="ga-overview-rank-item">'
+            f'<span class="ga-rank-number">{i}</span><span class="ga-overview-rank-name" title="{full}">{visible}</span>'
+            f'<div class="ga-overview-rank-measure"><div class="ga-overview-rank-track">'
+            f'<div class="ga-overview-rank-fill" style="width:{value/largest*100:.2f}%"></div></div>'
+            f'<span class="ga-overview-rank-value">{amount}</span></div></div>')
+    st.markdown('<div class="ga-overview-rank-list">'+''.join(markup)+'</div>',unsafe_allow_html=True)
+    st.caption(note)
+
+
 def _home_rows(df, label, metric, n=5):
     if df is None or df.empty or not {label,metric}.issubset(df.columns):return []
     d=df[[label,metric]].dropna().copy()
@@ -2379,7 +2415,6 @@ def _overview_share_rows(rows):
 
 
 def _overview_share_label(rate):
-    if 0<rate<0.05:return '<0.1%'
     return f'{rate:.1f}%'
 
 
@@ -2609,30 +2644,36 @@ def main_page(cfg,token,start,end,fields,meta):
     top_rank=_overview_product_rows(screen)
     page_limited=bool(raw and int(raw.get('rowCount',0) or 0)>len(screen)) if screen is not None else False
     limited_note=' · 일부 화면만 조회됨' if page_limited else ''
+    # Independently sorted requests: a quantity TOP 5 is not a revenue TOP 5.
+    purchase_qty_note='주문완료 상품 구매 수량 기준'
+    purchase_qty=optional_report(cfg,token,start,end,meta,['itemId','itemName'],['itemsPurchased'],order_filter(),limit=1000,sort='itemsPurchased')
+    if field_is_available(meta,'grossItemRevenue'):
+        revenue_metric='grossItemRevenue'
+        purchase_revenue_note='주문완료 상품 총 구매 수익 기준'
+    else:
+        revenue_metric='itemRevenue'
+        purchase_revenue_note='주문완료 상품 수익 기준(환불 반영)'
+    purchase_revenue=optional_report(cfg,token,start,end,meta,['itemId','itemName'],[revenue_metric],order_filter(),limit=1000,sort=revenue_metric)
+
     st.divider()
+    heading('인기 상품 TOP 5')
     a,b,c=st.columns(3,gap='medium')
     with a:
-        heading('인기 상품 · 조회 TOP 5')
-        st.markdown('<div style="min-height:38px;color:#526681;font-size:.8rem;padding-top:8px">상품 상세페이지 조회수</div>',unsafe_allow_html=True)
-        _home_rank('',top_rank,'상품 상세페이지 조회수 기준'+limited_note,'회')
+        _overview_rank_panel('상세페이지 조회수',top_rank,'상품 상세페이지 조회수 기준'+limited_note,'회')
     with b:
-        heading('인기 상품 · 구매 TOP 5')
-        purchase_mode=st.segmented_control('상품 구매 순위 기준',['구매수량','구매금액'],default='구매수량',key='home17_purchase_mode',label_visibility='collapsed') or '구매수량'
-        if purchase_mode=='구매수량':
-            purchase_metric='itemsPurchased';purchase_note='주문완료 상품 구매 수량 기준';purchase_unit='개'
-        elif field_is_available(meta,'grossItemRevenue'):
-            purchase_metric='grossItemRevenue';purchase_note='주문완료 상품 총 구매 수익 기준';purchase_unit='원'
-        else:
-            purchase_metric='itemRevenue';purchase_note='주문완료 상품 수익 기준(환불 반영)';purchase_unit='원'
-        purchase_items=optional_report(cfg,token,start,end,meta,['itemId','itemName'],[purchase_metric],order_filter(),limit=1000,sort=purchase_metric)
-        _home_rank('',_home_rows(purchase_items,'itemName',purchase_metric),purchase_note,purchase_unit)
+        _overview_rank_panel('구매수량',_home_rows(purchase_qty,'itemName','itemsPurchased'),purchase_qty_note,'개')
     with c:
-        heading('인기 기획전 TOP 5')
-        promo_mode=st.segmented_control('기획전 순위 기준',['조회수','방문 고객 수'],default='조회수',key='home17_promo_mode',label_visibility='collapsed') or '조회수'
-        promo_metric='screenPageViews' if promo_mode=='조회수' else 'activeUsers'
-        # Per screen, avoiding adding non-additive unique user counts across aliases.
-        _home_rank('',_home_rows(promo,'unifiedScreenName',promo_metric),
-            '기획전 화면별 '+promo_mode+' 기준'+limited_note,'회' if promo_mode=='조회수' else '명',strip_prefix='KT멤버십>쇼핑라운지>기획전>')
+        _overview_rank_panel('구매금액',_home_rows(purchase_revenue,'itemName',revenue_metric),purchase_revenue_note,'원')
+
+    st.divider()
+    heading('인기 기획전 TOP 5')
+    a,b=st.columns(2,gap='medium')
+    with a:
+        _overview_rank_panel('조회수',_home_rows(promo,'unifiedScreenName','screenPageViews'),
+            '기획전 화면별 조회수 기준'+limited_note,'회',strip_prefix='KT멤버십>쇼핑라운지>기획전>')
+    with b:
+        _overview_rank_panel('방문 고객 수',_home_rows(promo,'unifiedScreenName','activeUsers'),
+            '기획전 화면별 활성 사용자 기준'+limited_note,'명',strip_prefix='KT멤버십>쇼핑라운지>기획전>')
 
     # Retain all business detail tables, not technical click diagnostics.
     labels={'date':'날짜','activeUsers':'방문 고객 수','sessions':'방문 횟수','screenPageViews':'조회수','totalPurchasers':'구매 고객 수','transactions':'구매 건수',GROSS_REVENUE:'구매금액(원)','unifiedScreenName':'페이지 제목 및 화면 이름 원문','sessionDefaultChannelGroup':'유입 채널','hour':'시간대','itemId':'상품코드','itemName':'상품명','itemsPurchased':'구매수량','grossItemRevenue':'상품 총 구매 수익(원)','itemRevenue':'상품 수익(원)'}
@@ -2643,7 +2684,8 @@ def main_page(cfg,token,start,end,fields,meta):
             ('구매 전환 흐름',journey,'선택 기간 각 단계를 순서대로 이용한 고객 기준. 여러 방문에 걸쳐 완료했을 수 있습니다.'),
             ('유입 채널',korean(channel),'방문 횟수 기준'),
             ('앱 진입 버튼',entry,'KT멤버십 앱 내 버튼별 클릭 수와 이용 고객 수',entry_note),
-            ('구매 상품',korean(purchase_items),purchase_note),
+            ('구매 상품',korean(purchase_qty),purchase_qty_note),
+            ('상품 구매금액',korean(purchase_revenue),purchase_revenue_note),
             ('성별',gender,'회원 정보와 GA4 추정 고객 정보를 구분합니다.'),
             ('연령',age,'회원 정보와 GA4 추정 고객 정보를 구분합니다.'),
             ('Android/iOS',operating,'기기별 쇼핑라운지 실적'),
@@ -3750,7 +3792,7 @@ def main():
     with st.sidebar.expander('관리자용 · GA4 필드 진단',expanded=False):
         st.dataframe(pd.DataFrame([{'필드':k,'API 이름':v or '미등록/미확인'} for k,v in fields.items()]),
                      hide_index=True,use_container_width=True)
-    st.caption('v11.20 · GA4 기준 · 다시 조회할 때 최대 10분 전 결과가 표시될 수 있습니다. 개인별 이용 기록은 포함하지 않습니다.')
+    st.caption('v11.21 · GA4 기준 · 다시 조회할 때 최대 10분 전 결과가 표시될 수 있습니다. 개인별 이용 기록은 포함하지 않습니다.')
 
 
 if __name__=='__main__':
